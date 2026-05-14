@@ -2,28 +2,10 @@ use route_manager::{AsyncRouteManager, Route};
 use tokio::io::AsyncReadExt;
 use tun_rs::DeviceBuilder;
 
-struct RoutingGuard {
-    manager: AsyncRouteManager,
-    routes: Vec<Route>,
-}
-
-// impl Drop for RoutingGuard {
-//     fn drop(&mut self) {
-//         println!("Cleaning up routing tables...");
-//         for route in &self.routes {
-//             let _ = self.manager.delete(route);
-//         }
-//     }
-// }
-
-impl RoutingGuard {
-    async fn cleanup(&mut self) {
-        println!("Cleaning up routing tables...");
-        for route in &self.routes {
-            if let Err(e) = self.manager.delete(route).await {
-                eprintln!("WARNING: Failed to delete route: {}", e);
-            }
-        }
+async fn cleanup(manager: &mut AsyncRouteManager, route: &Route) {
+    println!("Cleaning up routing tables...");
+    if let Err(e) = manager.delete(route).await {
+        eprintln!("WARNING: Failed to delete route: {}", e);
     }
 }
 
@@ -36,6 +18,7 @@ async fn main() -> anyhow::Result<()> {
         .ipv4(ip, 24, None)
         .mtu(1400)
         .build_async()?;
+
     println!("TUN device created! IP: {}", ip);
 
     // # routing tables
@@ -48,16 +31,11 @@ async fn main() -> anyhow::Result<()> {
 
     route_manager.add(&global_route).await?;
 
-    let mut _guard = RoutingGuard {
-        manager: route_manager,
-        routes: vec![global_route],
-    };
-
     let mut v = 0;
     let mut buf = [0u8; 1500];
     loop {
-        if v > 10 {
-            _guard.cleanup().await;
+        if v > 100 {
+            cleanup(&mut route_manager, &global_route).await;
             return Err(anyhow::anyhow!("too many packets"));
         }
 
