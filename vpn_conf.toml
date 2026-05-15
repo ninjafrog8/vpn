@@ -1,0 +1,6 @@
+
+[client]
+location = "127.0.0.1:5000"
+
+[server]
+location = "127.0.0.1:5001"
