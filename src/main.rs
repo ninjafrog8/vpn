@@ -3,9 +3,12 @@ pub mod routes;
 use route_manager::{AsyncRouteManager, Route};
 use tokio::io::AsyncReadExt;
 use tun_rs::DeviceBuilder;
-use vpn::conf::read_conf;
+use vpn::{
+    client::{client_run, client_start},
+    conf::read_conf,
+};
 
-use crate::routes::{cleanup_routes, client_start};
+use crate::routes::cleanup_routes;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -13,37 +16,16 @@ async fn main() -> anyhow::Result<()> {
 
     let mut client = client_start(conf).await?;
 
-    let run = async {
-        let mut v = 0;
-        let mut buf = [0u8; 1500];
-
-        loop {
-            if v > 100 {
-                break Err(anyhow::anyhow!("too many packets"));
-            }
-
-            let n = client.tun_device.recv(&mut buf).await?;
-            let packet = &buf[..n];
-
-            println!("Captured packet! Size: {} bytes", n);
-
-            if n > 20 {
-                println!("Protocol: {}", packet[9]);
-            }
-            v += 1;
-        }
-    };
-
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {
             println!("Ctrl+C detected!");
         }
-        result = run => {
+        result = client_run(&mut client) => {
             result?;
         }
     }
 
-    println!("Cleaning up routes...");
+    println!("Exiting...");
     cleanup_routes(&mut client.manager, &vec![client.global_route]).await;
     Ok(())
 }
