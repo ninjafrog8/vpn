@@ -7,6 +7,6 @@ edition = "2024"
 anyhow = "1.0.102"
 route_manager = { version = "0.2.11", features = ["async", "tokio"] }
 serde = { version = "1.0.228", features = ["derive"] }
-tokio = { version = "1.52.3", features = ["full"] }
+tokio = { version = "1.52.3", features = ["full", "signal"] }
 toml = "1.1.2"
 tun-rs = { version = "2.8.3", features = ["async"] }
