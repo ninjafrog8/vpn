@@ -31,8 +31,6 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 
     println!("TUN device created! IP: {}", ip);
 
-    println!("Conf: {}, {}", conf.client.location, conf.server.location);
-
     // # routing tables
     let if_index = tun_device.if_index()?;
 
@@ -53,9 +51,6 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 }
 
 async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Result<()> {
-    let mut count = 0;
-    let mut buf = [0u8; 1500];
-
     let socket = TcpSocket::new_v4()?;
     socket
         .bind(format!("{}", conf.client.location).parse()?)
@@ -63,24 +58,45 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
     println!("Client up at {}", conf.client.location);
 
     let mut stream: TcpStream = socket.connect(conf.server.location.parse()?).await?;
+
+    let (mut tcp_read, mut tcp_write) = stream.into_split();
+
+    let mut count = 0;
+
     loop {
-        if count > 100 {
-            break Err(anyhow::anyhow!("too many packets"));
+        let mut tun_buf = [0u8; 1500];
+        let mut net_buf = [0u8; 1500];
+
+        tokio::select! {
+
+            response = client.tun_device.recv(&mut tun_buf) => {
+
+                if count > 100 {
+                    break Err(anyhow::anyhow!("too many packets"));
+                }
+
+                let n = response?;
+
+                let packet = &tun_buf[..n];
+
+                tcp_write.write_all(packet).await?;
+
+                count += 1;
+            }
+
+            response = tcp_read.read(&mut net_buf) => {
+                let n = response?;
+                if n == 0 {
+                    println!("End");
+                    break Ok(());
+                }
+
+                println!(
+                    "Recieved packet {} from server",
+                    String::from_utf8_lossy(&net_buf)
+                );
+            }
         }
-
-        let n = client.tun_device.recv(&mut buf).await?;
-        let packet = &buf[..n];
-
-        stream.write_all(packet).await?;
-
-        stream.read(&mut buf).await?;
-
-        println!(
-            "Recieved packet {} from server",
-            String::from_utf8_lossy(&buf)
-        );
-
-        count += 1;
     }
 }
 

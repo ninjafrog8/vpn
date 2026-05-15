@@ -10,8 +10,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket};
 
 async fn server_start(conf: Conf) -> Result<ServerService> {
-    println!("Conf: {}, {}", conf.client.location, conf.server.location);
-
     Ok(ServerService {})
 }
 
@@ -31,16 +29,31 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
         let (mut stream, addr) = listener.accept().await?;
         println!("Client connected from {}", addr);
 
-        let mut buffer = [0; 1024];
-        let bytes_read = stream.read(&mut buffer).await?;
+        loop {
+            let mut buffer = [0; 1024];
 
-        println!(
-            "Received from client: {}",
-            String::from_utf8_lossy(&buffer[..bytes_read])
-        );
+            match stream.read(&mut buffer).await {
+                Ok(0) => {
+                    println!("Client {} disconnected gracefully.", addr);
+                    break;
+                }
+                Ok(bytes_read) => {
+                    println!(
+                        "Received from client: {}",
+                        String::from_utf8_lossy(&buffer[..bytes_read])
+                    );
 
-        // Echo back
-        stream.write_all(&buffer[..bytes_read]).await?;
+                    if let Err(e) = stream.write_all(&buffer[..bytes_read]).await {
+                        println!("Failed to write to client: {}", e);
+                        break;
+                    }
+                }
+                Err(e) => {
+                    println!("Error reading from client {}: {}", addr, e);
+                    break;
+                }
+            }
+        }
     }
 }
 
