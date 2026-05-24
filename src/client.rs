@@ -9,6 +9,7 @@ use tun_rs::{AsyncDevice, DeviceBuilder};
 
 use crate::{
     conf::{self, Conf},
+    parse_packet::Packet,
     routes::cleanup_routes,
 };
 
@@ -36,7 +37,7 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 
     let mut route_manager = AsyncRouteManager::new()?;
 
-    let global_route = Route::new("0.0.0.0".parse()?, 0)
+    let global_route = Route::new("198.18.0.0".parse()?, 15)
         .with_if_index(if_index)
         .with_metric(1);
 
@@ -79,6 +80,11 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
                 let packet = &tun_buf[..n];
 
+                match Packet::new(tun_buf, n) {
+                    Ok(p) => println!("{}", p.display()),
+                    Err(e) => println!("parse error: {}", e),
+                }
+
                 tcp_write.write_all(packet).await?;
 
                 count += 1;
@@ -91,10 +97,10 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                     break Ok(());
                 }
 
-                println!(
-                    "Recieved packet {} from server",
-                    String::from_utf8_lossy(&net_buf)
-                );
+                // println!(
+                //     "Recieved packet {} from server",
+                //     String::from_utf8_lossy(&net_buf)
+                // );
             }
         }
     }
