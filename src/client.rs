@@ -53,9 +53,6 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 
 async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Result<()> {
     let socket = TcpSocket::new_v4()?;
-    socket
-        .bind(format!("{}", conf.client.location).parse()?)
-        .expect("could not connect to server");
     println!("Client up at {}", conf.client.location);
 
     let mut stream: TcpStream = socket.connect(conf.server.location.parse()?).await?;
@@ -72,21 +69,14 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
             response = client.tun_device.recv(&mut tun_buf) => {
 
-                if count > 100 {
-                    break Err(anyhow::anyhow!("too many packets"));
-                }
-
                 let n = response?;
 
                 let packet = &tun_buf[..n];
 
-                match Packet::new(tun_buf, n) {
-                    Ok(p) => {
-                        if is_packet_important(&p) {
-                            println!("{}", p.display());
-                        }
+                if let Ok(p) = Packet::new(tun_buf, n) {
+                    if is_packet_important(&p) {
+                        println!("{}", p.display());
                     }
-                    Err(e) => println!("parse error: {}", e),
                 }
 
                 tcp_write.write_all(packet).await?;
