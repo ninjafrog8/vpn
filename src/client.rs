@@ -9,7 +9,7 @@ use tun_rs::{AsyncDevice, DeviceBuilder};
 
 use crate::{
     conf::{self, Conf},
-    parse_packet::Packet,
+    parse_packet::{Packet, is_packet_important},
     routes::cleanup_routes,
 };
 
@@ -81,7 +81,11 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                 let packet = &tun_buf[..n];
 
                 match Packet::new(tun_buf, n) {
-                    Ok(p) => println!("{}", p.display()),
+                    Ok(p) => {
+                        if is_packet_important(&p) {
+                            println!("{}", p.display());
+                        }
+                    }
                     Err(e) => println!("parse error: {}", e),
                 }
 
