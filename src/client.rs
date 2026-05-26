@@ -9,7 +9,7 @@ use tun_rs::{AsyncDevice, DeviceBuilder};
 
 use crate::{
     conf::{self, Conf},
-    parse_packet::{Packet, is_packet_important},
+    parse_packet::{Packet, should_display},
     routes::cleanup_routes,
 };
 
@@ -74,14 +74,12 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                 let packet = &tun_buf[..n];
 
                 if let Ok(p) = Packet::new(tun_buf, n) {
-                    if is_packet_important(&p) {
+                    if should_display(&p) {
                         println!("{}", p.display());
                     }
                 }
 
                 tcp_write.write_all(packet).await?;
-
-                count += 1;
             }
 
             response = tcp_read.read(&mut net_buf) => {
