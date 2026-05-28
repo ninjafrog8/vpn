@@ -2,6 +2,9 @@ use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::{collections::HashMap, time::Instant};
 
+use tokio::sync::RwLock;
+use tokio::task::JoinHandle;
+
 use crate::parse_packet::{IpVersion, Packet, ProtocolLayer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,38 +34,129 @@ struct NatValue {
 }
 
 struct Nat {
-    table: HashMap<NatKey, NatValue>,
+    table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
 }
 
 impl Nat {
-    pub fn new() {
-
-        // start the cleanup and other processes
+    pub fn new() -> Self {
+        Self {
+            table: Arc::new(RwLock::new(HashMap::new())),
+        }
     }
 
-    pub fn send(&self, socket: SocketType, packet: Packet) {
+    pub fn start(&self) -> JoinHandle<()> {
+        let table_clone = Arc::clone(&self.table);
 
-        // inject socket ip address/ip port into packet src
-        // send the packet
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(tokio::time::Duration::from_secs(30)).await;
+
+                let mut table = table_clone.write().await;
+                let now = Instant::now();
+
+                table.retain(|key, value| {
+                    let alive = now.duration_since(value.last_active).as_secs() < 300;
+                    if !alive {
+                        println!("NAT evicting stale connection: {:?}", key);
+                    }
+                    alive
+                });
+            }
+        })
     }
 
-    pub async fn put(
-        &mut self,
-        packet_data: [u8; 1500],
-        packet_length: usize,
-    ) -> anyhow::Result<()> {
+    pub async fn send(&self, socket: SocketType, ipv4_packet: IpVersion) -> anyhow::Result<()> {
+        let IpVersion::IPv4 { contents, .. } = ipv4_packet else {
+            anyhow::bail!("IPv6 not supported");
+        };
+
+        if contents.len == 0 {
+            return Ok(());
+        }
+
+        let payload = &contents.data[..contents.len];
+
+        match &socket {
+            SocketType::Tcp(stream) => {
+                let mut written = 0;
+                while written < payload.len() {
+                    stream.writable().await?;
+                    match stream.try_write(&payload[written..]) {
+                        Ok(n) => written += n,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
+            SocketType::Udp(sock) => {
+                sock.send(payload).await?;
+            }
+        }
+
+        Ok(())
+    }
+
+    // Spawned once per new connection. Reads responses from the remote socket and
+    // removes the NAT entry when the connection closes or errors.
+    async fn recv_loop(
+        socket: SocketType,
+        key: NatKey,
+        table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
+    ) {
+        let result: anyhow::Result<()> = match &socket {
+            SocketType::Tcp(stream) => {
+                let mut buf = [0u8; 1500];
+                loop {
+                    match stream.readable().await {
+                        Err(e) => break Err(e.into()),
+                        Ok(()) => {}
+                    }
+                    match stream.try_read(&mut buf) {
+                        Ok(0) => break Ok(()),
+                        Ok(_n) => {
+                            // TODO: call receive with &buf[.._n] and key to reverse NAT
+                            // and inject back into the TUN interface
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(e) => break Err(e.into()),
+                    }
+                }
+            }
+            SocketType::Udp(sock) => {
+                let mut buf = [0u8; 1500];
+                loop {
+                    match sock.recv(&mut buf).await {
+                        Ok(_n) => {
+                            // TODO: call receive with &buf[.._n] and key to reverse NAT
+                            // and inject back into the TUN interface
+                        }
+                        Err(e) => break Err(e.into()),
+                    }
+                }
+            }
+        };
+
+        if let Err(e) = result {
+            eprintln!("NAT recv_loop error for {:?}: {}", key, e);
+        }
+
+        table.write().await.remove(&key);
+    }
+
+    pub async fn put(&self, packet_data: [u8; 1500], packet_length: usize) -> anyhow::Result<()> {
         let packet = Packet::new(packet_data, packet_length)?;
 
-        let IpVersion::IPv4 {
-            src_ip,
-            dst_ip,
-            src_port,
-            dst_port,
-            protocol,
-            ..
-        } = packet.ip_version
-        else {
-            return Ok(());
+        // Borrow ip_version to extract key fields, preserving ownership for the send call below.
+        let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_version {
+            IpVersion::IPv4 {
+                src_ip,
+                dst_ip,
+                src_port,
+                dst_port,
+                protocol,
+                ..
+            } => (*src_ip, *dst_ip, *src_port, *dst_port, *protocol),
+            IpVersion::IPv6 => return Ok(()),
         };
 
         let key = NatKey {
@@ -76,12 +170,21 @@ impl Nat {
             },
         };
 
-        let current_socket = match self.table.entry(key) {
-            Entry::Occupied(mut occupied_entry) => {
-                occupied_entry.get_mut().last_active = Instant::now();
-                occupied_entry.get().socket.clone()
+        // Check for an existing entry without holding the lock across an await.
+        let existing = {
+            let mut table = self.table.write().await;
+            if let Entry::Occupied(mut e) = table.entry(key) {
+                e.get_mut().last_active = Instant::now();
+                Some(e.get().socket.clone())
+            } else {
+                None
             }
-            Entry::Vacant(vacant_entry) => {
+        };
+
+        let current_socket = match existing {
+            Some(socket) => socket,
+            None => {
+                // Create the socket outside the lock so we don't hold it across await.
                 let socket: SocketType = match protocol {
                     ProtocolLayer::TCP { .. } => {
                         let stream =
@@ -96,21 +199,38 @@ impl Nat {
                     }
                 };
 
-                let entry = vacant_entry.insert(NatValue {
-                    socket,
-                    last_active: Instant::now(),
-                });
-                entry.socket.clone()
+                let mut table = self.table.write().await;
+                // Another task may have raced and inserted while we were connecting.
+                match table.entry(key) {
+                    Entry::Occupied(mut e) => {
+                        e.get_mut().last_active = Instant::now();
+                        e.get().socket.clone()
+                    }
+                    Entry::Vacant(e) => {
+                        let entry = e.insert(NatValue {
+                            socket,
+                            last_active: Instant::now(),
+                        });
+                        let socket_clone = entry.socket.clone();
+
+                        tokio::spawn(Self::recv_loop(
+                            socket_clone.clone(),
+                            key,
+                            Arc::clone(&self.table),
+                        ));
+
+                        socket_clone
+                    }
+                }
             }
         };
 
-        self.send(current_socket, packet);
+        self.send(current_socket, packet.ip_version).await?;
 
         Ok(())
     }
 
     pub async fn receive(&self) {
-
         // reverse search to find packet from port
         // create new packet with same contents
         // reinject original src ip/port to packet dst ip/port (so it gets returned correctly)
