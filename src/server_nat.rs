@@ -15,7 +15,7 @@ enum Protocol {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct NatKey {
-    pub return_ip: std::net::Ipv4Addr,
+    pub src_ip: std::net::Ipv4Addr,
     pub src_port: u16,
     pub dst_ip: std::net::Ipv4Addr,
     pub dst_port: u16,
@@ -33,8 +33,24 @@ struct NatValue {
     pub socket: SocketType,
 }
 
-struct Nat {
+pub struct Nat {
     table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
+}
+
+pub async fn receive(packet: &[u8], socket: &SocketType, key: &NatKey) {
+    println!(
+        "send from {}:{}->{}:{} Packet: {}",
+        key.dst_ip,
+        key.dst_port,
+        key.src_ip,
+        key.src_port,
+        String::from_utf8_lossy(packet)
+    )
+
+    // reverse search to find packet from port
+    // create new packet with same contents
+    // reinject original src ip/port to packet dst ip/port (so it gets returned correctly)
+    // ensure packet src ip/port is from the actual service
 }
 
 impl Nat {
@@ -81,6 +97,9 @@ impl Nat {
                 let mut written = 0;
                 while written < payload.len() {
                     stream.writable().await?;
+
+                    println!("Writing payload to service");
+
                     match stream.try_write(&payload[written..]) {
                         Ok(n) => written += n,
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -113,9 +132,10 @@ impl Nat {
                     }
                     match stream.try_read(&mut buf) {
                         Ok(0) => break Ok(()),
-                        Ok(_n) => {
-                            // TODO: call receive with &buf[.._n] and key to reverse NAT
-                            // and inject back into the TUN interface
+                        Ok(n) => {
+                            let return_packet = &buf[..n];
+
+                            receive(return_packet, &socket, &key).await;
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                         Err(e) => break Err(e.into()),
@@ -126,9 +146,9 @@ impl Nat {
                 let mut buf = [0u8; 1500];
                 loop {
                     match sock.recv(&mut buf).await {
-                        Ok(_n) => {
-                            // TODO: call receive with &buf[.._n] and key to reverse NAT
-                            // and inject back into the TUN interface
+                        Ok(n) => {
+                            let return_packet = &buf[..n];
+                            receive(return_packet, &socket, &key).await;
                         }
                         Err(e) => break Err(e.into()),
                     }
@@ -160,7 +180,7 @@ impl Nat {
         };
 
         let key = NatKey {
-            return_ip: src_ip,
+            src_ip,
             src_port,
             dst_ip,
             dst_port,
@@ -213,6 +233,11 @@ impl Nat {
                         });
                         let socket_clone = entry.socket.clone();
 
+                        println!(
+                            "Creating entry for service request from {}:{}",
+                            key.src_ip, key.src_port
+                        );
+
                         tokio::spawn(Self::recv_loop(
                             socket_clone.clone(),
                             key,
@@ -228,12 +253,5 @@ impl Nat {
         self.send(current_socket, packet.ip_version).await?;
 
         Ok(())
-    }
-
-    pub async fn receive(&self) {
-        // reverse search to find packet from port
-        // create new packet with same contents
-        // reinject original src ip/port to packet dst ip/port (so it gets returned correctly)
-        // ensure packet src ip/port is from the actual service
     }
 }

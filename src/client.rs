@@ -75,11 +75,13 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
                 if let Ok(p) = Packet::new(tun_buf, n) {
                     if should_display(&p) {
-                        println!("{}", p.display());
+                        if let crate::parse_packet::IpVersion::IPv4 { protocol: crate::parse_packet::ProtocolLayer::TCP { .. }, .. } = &p.ip_version {
+                            println!("{}", p.display());
+                            tcp_write.write_all(packet).await?;
+                        }
                     }
                 }
 
-                tcp_write.write_all(packet).await?;
             }
 
             response = tcp_read.read(&mut net_buf) => {

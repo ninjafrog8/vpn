@@ -2,6 +2,7 @@ use anyhow::Result;
 use route_manager::{AsyncRouteManager, Route};
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
+use crate::server_nat::Nat;
 use crate::{conf::Conf, routes::cleanup_routes};
 
 pub struct ServerService {}
@@ -25,12 +26,15 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
 
     let listener: TcpListener = socket.listen(10)?;
 
+    let nat: Nat = Nat::new();
+    nat.start();
+
     loop {
         let (mut stream, addr) = listener.accept().await?;
         println!("Client connected from {}", addr);
 
         loop {
-            let mut buffer = [0; 1024];
+            let mut buffer = [0; 1500];
 
             match stream.read(&mut buffer).await {
                 Ok(0) => {
@@ -43,10 +47,12 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                         String::from_utf8_lossy(&buffer[..bytes_read])
                     );
 
-                    if let Err(e) = stream.write_all(&buffer[..bytes_read]).await {
-                        println!("Failed to write to client: {}", e);
-                        break;
-                    }
+                    nat.put(buffer.clone(), bytes_read).await?;
+
+                    // if let Err(e) = stream.write_all(&buffer[..bytes_read]).await {
+                    //     println!("Failed to write to client: {}", e);
+                    //     break;
+                    // }
                 }
                 Err(e) => {
                     println!("Error reading from client {}: {}", addr, e);
