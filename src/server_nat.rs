@@ -115,8 +115,6 @@ impl Nat {
         Ok(())
     }
 
-    // Spawned once per new connection. Reads responses from the remote socket and
-    // removes the NAT entry when the connection closes or errors.
     async fn recv_loop(
         socket: SocketType,
         key: NatKey,
@@ -166,7 +164,6 @@ impl Nat {
     pub async fn put(&self, packet_data: [u8; 1500], packet_length: usize) -> anyhow::Result<()> {
         let packet = Packet::new(packet_data, packet_length)?;
 
-        // Borrow ip_version to extract key fields, preserving ownership for the send call below.
         let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_version {
             IpVersion::IPv4 {
                 src_ip,
@@ -190,7 +187,6 @@ impl Nat {
             },
         };
 
-        // Check for an existing entry without holding the lock across an await.
         let existing = {
             let mut table = self.table.write().await;
             if let Entry::Occupied(mut e) = table.entry(key) {
@@ -204,7 +200,6 @@ impl Nat {
         let current_socket = match existing {
             Some(socket) => socket,
             None => {
-                // Create the socket outside the lock so we don't hold it across await.
                 let socket: SocketType = match protocol {
                     ProtocolLayer::TCP { .. } => {
                         let stream =
@@ -220,7 +215,6 @@ impl Nat {
                 };
 
                 let mut table = self.table.write().await;
-                // Another task may have raced and inserted while we were connecting.
                 match table.entry(key) {
                     Entry::Occupied(mut e) => {
                         e.get_mut().last_active = Instant::now();

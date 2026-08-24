@@ -78,7 +78,6 @@ pub struct Packet {
 
 impl Packet {
     pub fn new(data: [u8; 1500], length: usize) -> Result<Self> {
-        // Guardrail: Ensure we have at least an IP header's worth of bytes
         if length < 20 {
             return Err(anyhow!("Packet too short: {} bytes", length));
         }
