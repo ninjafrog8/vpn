@@ -47,7 +47,9 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                         String::from_utf8_lossy(&buffer[..bytes_read])
                     );
 
-                    nat.put(buffer.clone(), bytes_read).await?;
+                    if let Err(e) = nat.put(buffer.clone(), bytes_read).await {
+                        println!("NAT error for packet from {}: {}", addr, e);
+                    }
 
                     // if let Err(e) = stream.write_all(&buffer[..bytes_read]).await {
                     //     println!("Failed to write to client: {}", e);
