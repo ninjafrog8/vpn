@@ -37,7 +37,7 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 
     let mut route_manager = AsyncRouteManager::new()?;
 
-    let global_route = Route::new("198.18.0.0".parse()?, 15)
+    let global_route = Route::new("1.1.1.1".parse()?, 32)
         .with_if_index(if_index)
         .with_metric(1);
 
@@ -58,8 +58,6 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
     let mut stream: TcpStream = socket.connect(conf.server.location.parse()?).await?;
 
     let (mut tcp_read, mut tcp_write) = stream.into_split();
-
-    let mut count = 0;
 
     loop {
         let mut tun_buf = [0u8; 1500];
