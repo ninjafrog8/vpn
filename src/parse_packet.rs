@@ -55,7 +55,8 @@ impl fmt::Display for ProtocolLayer {
     }
 }
 
-pub enum IpVersion {
+// IPv6 is not yet supported
+pub enum IpHeader {
     IPv4 {
         src_ip: Ipv4Addr,
         dst_ip: Ipv4Addr,
@@ -70,13 +71,13 @@ pub enum IpVersion {
     IPv6,
 }
 
-pub struct Packet {
+pub struct ParsedPacket {
     pub data: [u8; 1500],
     pub length: usize,
-    pub ip_version: IpVersion,
+    pub ip_version: IpHeader,
 }
 
-impl Packet {
+impl ParsedPacket {
     pub fn new(data: [u8; 1500], length: usize) -> Result<Self> {
         if length < 20 {
             return Err(anyhow!("Packet too short: {} bytes", length));
@@ -84,7 +85,7 @@ impl Packet {
 
         let ip_version = match data[0] >> 4 {
             4 => parse_ipv4(&data, length)?,
-            6 => IpVersion::IPv6,
+            6 => IpHeader::IPv6,
             v => return Err(anyhow!("unknown IP version: {}", v)),
         };
 
@@ -97,7 +98,7 @@ impl Packet {
 
     pub fn display(&self) -> String {
         match &self.ip_version {
-            IpVersion::IPv4 {
+            IpHeader::IPv4 {
                 src_ip,
                 dst_ip,
                 layer4_offset,
@@ -120,7 +121,7 @@ impl Packet {
                     self.length
                 )
             }
-            IpVersion::IPv6 => format!("IPv6 (unsupported), size: {}", self.length),
+            IpHeader::IPv6 => format!("IPv6 (unsupported), size: {}", self.length),
         }
     }
 }
@@ -195,7 +196,7 @@ fn parse_udp(
     ))
 }
 
-fn parse_ipv4(data: &[u8; 1500], length: usize) -> Result<IpVersion> {
+fn parse_ipv4(data: &[u8; 1500], length: usize) -> Result<IpHeader> {
     let ihl = data[0] & 0x0F;
     if ihl < 5 {
         return Err(anyhow!("Invalid IPv4 IHL: {}", ihl));
@@ -214,7 +215,7 @@ fn parse_ipv4(data: &[u8; 1500], length: usize) -> Result<IpVersion> {
     let cast_byte = data[16];
     let is_broadcast = cast_byte == 255 || (224..=239).contains(&cast_byte);
 
-    Ok(IpVersion::IPv4 {
+    Ok(IpHeader::IPv4 {
         src_ip,
         dst_ip,
         layer4_offset,
@@ -226,10 +227,10 @@ fn parse_ipv4(data: &[u8; 1500], length: usize) -> Result<IpVersion> {
     })
 }
 
-pub fn should_display(packet: &Packet) -> bool {
+pub fn should_display(packet: &ParsedPacket) -> bool {
     match &packet.ip_version {
-        IpVersion::IPv6 => false,
-        IpVersion::IPv4 {
+        IpHeader::IPv6 => false,
+        IpHeader::IPv4 {
             is_broadcast,
             protocol,
             ..

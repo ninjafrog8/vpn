@@ -5,7 +5,7 @@ use std::{collections::HashMap, time::Instant};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 
-use crate::parse_packet::{IpVersion, Packet, ProtocolLayer};
+use crate::parse_packet::{IpHeader, ParsedPacket, ProtocolLayer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Protocol {
@@ -23,21 +23,21 @@ struct NatKey {
 }
 
 #[derive(Clone)]
-enum SocketType {
+enum RelaySocket {
     Tcp(Arc<tokio::net::TcpStream>),
     Udp(Arc<tokio::net::UdpSocket>),
 }
 
 struct NatValue {
     pub last_active: Instant,
-    pub socket: SocketType,
+    pub socket: RelaySocket,
 }
 
 pub struct Nat {
     table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
 }
 
-pub async fn receive(packet: &[u8], socket: &SocketType, key: &NatKey) {
+pub async fn receive(packet: &[u8], socket: &RelaySocket, key: &NatKey) {
     println!(
         "send from {}:{}->{}:{} Packet: {}",
         key.dst_ip,
@@ -84,8 +84,8 @@ impl Nat {
 
     // send a packet to the destination service through a relay socket
     // will quit if packet is empty. ipv6 is not supported
-    pub async fn send(&self, socket: SocketType, ipv4_packet: IpVersion) -> anyhow::Result<()> {
-        let IpVersion::IPv4 { contents, .. } = ipv4_packet else {
+    pub async fn send(&self, socket: RelaySocket, ip_header: IpHeader) -> anyhow::Result<()> {
+        let IpHeader::IPv4 { contents, .. } = ip_header else {
             anyhow::bail!("IPv6 not supported");
         };
 
@@ -96,7 +96,7 @@ impl Nat {
         let payload = &contents.data[..contents.len];
 
         match &socket {
-            SocketType::Tcp(stream) => {
+            RelaySocket::Tcp(stream) => {
                 let mut written = 0;
                 while written < payload.len() {
                     stream.writable().await?;
@@ -112,7 +112,7 @@ impl Nat {
                     }
                 }
             }
-            SocketType::Udp(sock) => {
+            RelaySocket::Udp(sock) => {
                 sock.send(payload).await?;
             }
         }
@@ -122,12 +122,12 @@ impl Nat {
 
     // reads from a relay socket for incoming packets, removing the NAT entry if the connection is closed or an error occurs
     async fn recv_loop(
-        socket: SocketType,
+        socket: RelaySocket,
         key: NatKey,
         table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
     ) {
         let result: anyhow::Result<()> = match &socket {
-            SocketType::Tcp(stream) => {
+            RelaySocket::Tcp(stream) => {
                 let mut buf = [0u8; 1500];
                 loop {
                     match stream.readable().await {
@@ -146,7 +146,7 @@ impl Nat {
                     }
                 }
             }
-            SocketType::Udp(sock) => {
+            RelaySocket::Udp(sock) => {
                 let mut buf = [0u8; 1500];
                 loop {
                     match sock.recv(&mut buf).await {
@@ -171,10 +171,10 @@ impl Nat {
     // inserts a packet into the NAT table, creating a new entry and opening a relay socket if necessary, and then sends the packet to the final service
     // currently does not support IPv6
     pub async fn put(&self, packet_data: [u8; 1500], packet_length: usize) -> anyhow::Result<()> {
-        let packet = Packet::new(packet_data, packet_length)?;
+        let packet = ParsedPacket::new(packet_data, packet_length)?;
 
         let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_version {
-            IpVersion::IPv4 {
+            IpHeader::IPv4 {
                 src_ip,
                 dst_ip,
                 src_port,
@@ -182,7 +182,7 @@ impl Nat {
                 protocol,
                 ..
             } => (*src_ip, *dst_ip, *src_port, *dst_port, *protocol),
-            IpVersion::IPv6 => return Ok(()),
+            IpHeader::IPv6 => return Ok(()),
         };
 
         let key = NatKey {
@@ -209,17 +209,17 @@ impl Nat {
         let current_socket = match existing {
             Some(socket) => socket,
             None => {
-                let socket: SocketType = match protocol {
+                let socket: RelaySocket = match protocol {
                     ProtocolLayer::TCP { .. } => {
                         let stream =
                             tokio::net::TcpStream::connect(format!("{}:{}", dst_ip, dst_port))
                                 .await?;
-                        SocketType::Tcp(Arc::new(stream))
+                        RelaySocket::Tcp(Arc::new(stream))
                     }
                     ProtocolLayer::UDP => {
                         let udp = tokio::net::UdpSocket::bind("0.0.0.0:0").await?;
                         udp.connect(format!("{}:{}", dst_ip, dst_port)).await?;
-                        SocketType::Udp(Arc::new(udp))
+                        RelaySocket::Udp(Arc::new(udp))
                     }
                 };
 
