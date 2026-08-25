@@ -60,6 +60,7 @@ impl Nat {
         }
     }
 
+    // start an asynchronous process to automatically evict stale connections from the NAT table
     pub fn start(&self) -> JoinHandle<()> {
         let table_clone = Arc::clone(&self.table);
 
@@ -81,6 +82,8 @@ impl Nat {
         })
     }
 
+    // send a packet to the destination service through a relay socket
+    // will quit if packet is empty. ipv6 is not supported
     pub async fn send(&self, socket: SocketType, ipv4_packet: IpVersion) -> anyhow::Result<()> {
         let IpVersion::IPv4 { contents, .. } = ipv4_packet else {
             anyhow::bail!("IPv6 not supported");
@@ -100,6 +103,8 @@ impl Nat {
 
                     println!("Writing payload to service");
 
+                    // write the payload, however not sure if this will handle ack counters in the
+                    // packet correctly
                     match stream.try_write(&payload[written..]) {
                         Ok(n) => written += n,
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -115,6 +120,7 @@ impl Nat {
         Ok(())
     }
 
+    // reads from a relay socket for incoming packets, removing the NAT entry if the connection is closed or an error occurs
     async fn recv_loop(
         socket: SocketType,
         key: NatKey,
@@ -158,9 +164,12 @@ impl Nat {
             eprintln!("NAT recv_loop error for {:?}: {}", key, e);
         }
 
+        // removes the NAT entry
         table.write().await.remove(&key);
     }
 
+    // inserts a packet into the NAT table, creating a new entry and opening a relay socket if necessary, and then sends the packet to the final service
+    // currently does not support IPv6
     pub async fn put(&self, packet_data: [u8; 1500], packet_length: usize) -> anyhow::Result<()> {
         let packet = Packet::new(packet_data, packet_length)?;
 

@@ -55,16 +55,22 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
     let socket = TcpSocket::new_v4()?;
     println!("Client up at {}", conf.client.location);
 
+    // open tcp connection at server
     let mut stream: TcpStream = socket.connect(conf.server.location.parse()?).await?;
 
+    // split the tcp stream into read and write halves
     let (mut tcp_read, mut tcp_write) = stream.into_split();
 
     loop {
+        // buffer of packets read from TUN device
         let mut tun_buf = [0u8; 1500];
+        // buffer of packets read from stream (from server)
         let mut net_buf = [0u8; 1500];
 
+        // runs whichever asynchronous func is ready first and runs that branch
         tokio::select! {
 
+            // checks if any packets captured from TUN, and writes them to the server
             response = client.tun_device.recv(&mut tun_buf) => {
 
                 let n = response?;
@@ -82,6 +88,7 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
             }
 
+            // reads any packets from the server
             response = tcp_read.read(&mut net_buf) => {
                 let n = response?;
                 if n == 0 {

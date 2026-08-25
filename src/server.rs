@@ -24,12 +24,14 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
         conf.server.location
     );
 
+    // creates a listener which creates tcp streams upon connection
     let listener: TcpListener = socket.listen(10)?;
 
     let nat: Nat = Nat::new();
     nat.start();
 
     loop {
+        // accept a new connection and create a stream for it
         let (mut stream, addr) = listener.accept().await?;
         println!("Client connected from {}", addr);
 
@@ -37,16 +39,19 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
             let mut buffer = [0; 1500];
 
             match stream.read(&mut buffer).await {
+                // no data received, so connection is closed
                 Ok(0) => {
-                    println!("Client {} disconnected gracefully.", addr);
+                    println!("Client {} disconnected safely.", addr);
                     break;
                 }
                 Ok(bytes_read) => {
+                    // display receieved data
                     println!(
                         "Received from client: {}",
                         String::from_utf8_lossy(&buffer[..bytes_read])
                     );
 
+                    // insert packet into NAT
                     if let Err(e) = nat.put(buffer.clone(), bytes_read).await {
                         println!("NAT error for packet from {}: {}", addr, e);
                     }
