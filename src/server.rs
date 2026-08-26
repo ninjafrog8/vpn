@@ -16,6 +16,8 @@ async fn server_start(conf: Conf) -> Result<ServerService> {
 
 async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Result<()> {
     let socket = TcpSocket::new_v4()?;
+
+    socket.set_reuseaddr(true)?;
     socket
         .bind(format!("{}", conf.server.location).parse()?)
         .expect(format!("could not open port at {}", conf.server.location).as_str());
