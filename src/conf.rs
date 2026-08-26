@@ -5,12 +5,18 @@ use std::fs;
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Conf {
     pub client: Location,
-    pub server: Location,
+    pub server: ServerConf,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Location {
     pub location: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ServerConf {
+    pub location: String,
+    pub subnet: String,
 }
 
 pub fn read_conf() -> Result<Conf> {
