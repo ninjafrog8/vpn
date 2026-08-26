@@ -32,3 +32,8 @@ tokio-rustls and rustls-native certs for protocol layer.
 or also 'hyper' crate with rustls pemfile 
 
 ring might be useful for encryption, or alternatively aws-lc-rs as it is unlikely to cause problems. 
+
+## Use
+
+- firewall must be unblocked on the server for any chosen subnet
+- eg if `location = "192.168.0.39:5001"` then (sudo) `ufw allow 5001/tcp` is needed
