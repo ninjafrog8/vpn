@@ -53,7 +53,7 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 
 async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Result<()> {
     let socket = TcpSocket::new_v4()?;
-    println!("Client up at {}", conf.client.location);
+    println!("Client up. Supposed to use {}", conf.client.location);
 
     // open tcp connection at server
     let mut stream: TcpStream = socket.connect(conf.server.location.parse()?).await?;

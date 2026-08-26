@@ -45,16 +45,16 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                     break;
                 }
                 Ok(bytes_read) => {
+                    // insert packet into NAT
+                    if let Err(e) = nat.put(buffer.clone(), bytes_read).await {
+                        println!("NAT error for packet from {}: {}", addr, e);
+                    }
+
                     // display receieved data
                     println!(
                         "Received from client: {}",
                         String::from_utf8_lossy(&buffer[..bytes_read])
                     );
-
-                    // insert packet into NAT
-                    if let Err(e) = nat.put(buffer.clone(), bytes_read).await {
-                        println!("NAT error for packet from {}: {}", addr, e);
-                    }
 
                     // if let Err(e) = stream.write_all(&buffer[..bytes_read]).await {
                     //     println!("Failed to write to client: {}", e);
