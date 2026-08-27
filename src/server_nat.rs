@@ -15,8 +15,9 @@ enum Protocol {
     UDP,
 }
 
+// the original true source and destination of the packet
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct NatKey {
+pub struct NatKey {
     pub src_ip: std::net::Ipv4Addr,
     pub src_port: u16,
     pub dst_ip: std::net::Ipv4Addr,
@@ -30,8 +31,9 @@ struct NatKey {
 //     Udp(Arc<tokio::net::UdpSocket>),
 // }
 
+// the location of the proxy socket used to disguise the packets
 #[derive(Clone)]
-struct RelaySocket {
+pub struct RelaySocket {
     pub ip: std::net::Ipv4Addr,
     pub port: u16,
     pub protocol: Protocol,
@@ -47,23 +49,8 @@ pub struct Nat {
     free_spots: Arc<RwLock<VecDeque<(std::net::Ipv4Addr, u16)>>>,
 }
 
-pub async fn receive(packet: &[u8], socket: &RelaySocket, key: &NatKey) {
-    println!(
-        "send from {}:{}->{}:{} Packet: {}",
-        key.dst_ip,
-        key.dst_port,
-        key.src_ip,
-        key.src_port,
-        String::from_utf8_lossy(packet)
-    )
-
-    // reverse search to find packet from port
-    // create new packet with same contents
-    // reinject original src ip/port to packet dst ip/port (so it gets returned correctly)
-    // ensure packet src ip/port is from the actual service
-}
-
 impl Nat {
+    // currently only uses the first available IP address in the subnet. Should be expanded to support all of them.
     pub fn new(subnet: String) -> anyhow::Result<Self> {
         let net: Ipv4Net = subnet.parse()?;
         let addr = net
@@ -110,54 +97,6 @@ impl Nat {
                 }
             }
         })
-    }
-
-    // reads from a relay socket for incoming packets, removing the NAT entry if the connection is closed or an error occurs
-    async fn recv_loop(
-        socket: RelaySocket,
-        key: NatKey,
-        table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
-    ) {
-        let result: anyhow::Result<()> = match &socket {
-            RelaySocket::Tcp(stream) => {
-                let mut buf = [0u8; 1500];
-                loop {
-                    match stream.readable().await {
-                        Err(e) => break Err(e.into()),
-                        Ok(()) => {}
-                    }
-                    match stream.try_read(&mut buf) {
-                        Ok(0) => break Ok(()),
-                        Ok(n) => {
-                            let return_packet = &buf[..n];
-
-                            receive(return_packet, &socket, &key).await;
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                        Err(e) => break Err(e.into()),
-                    }
-                }
-            }
-            RelaySocket::Udp(sock) => {
-                let mut buf = [0u8; 1500];
-                loop {
-                    match sock.recv(&mut buf).await {
-                        Ok(n) => {
-                            let return_packet = &buf[..n];
-                            receive(return_packet, &socket, &key).await;
-                        }
-                        Err(e) => break Err(e.into()),
-                    }
-                }
-            }
-        };
-
-        if let Err(e) = result {
-            eprintln!("NAT recv_loop error for {:?}: {}", key, e);
-        }
-
-        // removes the NAT entry
-        table.write().await.remove(&key);
     }
 
     // inserts a packet into the NAT table, creating a new entry and opening a relay socket if necessary, and returning the socket to use
@@ -248,11 +187,11 @@ impl Nat {
                             key.src_ip, key.src_port
                         );
 
-                        tokio::spawn(Self::recv_loop(
-                            socket_clone.clone(),
-                            key,
-                            Arc::clone(&self.table),
-                        ));
+                        // tokio::spawn(Self::recv_loop(
+                        //     socket_clone.clone(),
+                        //     key,
+                        //     Arc::clone(&self.table),
+                        // ));
 
                         socket_clone
                     }
