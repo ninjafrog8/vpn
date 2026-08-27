@@ -51,50 +51,50 @@ pub async fn server_start(conf: Conf) -> Result<ServerService> {
     })
 }
 
-// spawned once
-// reads from a relay socket for incoming packets, removing the NAT entry if the connection is closed or an error occurs
-pub async fn recv_loop(table: Arc<RwLock<HashMap<NatKey, NatValue>>>) {
-    let result: anyhow::Result<()> = match &socket {
-        RelaySocket::Tcp(stream) => {
-            let mut buf = [0u8; 1500];
-            loop {
-                match stream.readable().await {
-                    Err(e) => break Err(e.into()),
-                    Ok(()) => {}
-                }
-                match stream.try_read(&mut buf) {
-                    Ok(0) => break Ok(()),
-                    Ok(n) => {
-                        let return_packet = &buf[..n];
-
-                        receive(return_packet, &socket, &key).await;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Err(e) => break Err(e.into()),
-                }
-            }
-        }
-        RelaySocket::Udp(sock) => {
-            let mut buf = [0u8; 1500];
-            loop {
-                match sock.recv(&mut buf).await {
-                    Ok(n) => {
-                        let return_packet = &buf[..n];
-                        receive(return_packet, &socket, &key).await;
-                    }
-                    Err(e) => break Err(e.into()),
-                }
-            }
-        }
-    };
-
-    if let Err(e) = result {
-        eprintln!("NAT recv_loop error for {:?}: {}", key, e);
-    }
-
-    // removes the NAT entry
-    table.write().await.remove(&key);
-}
+// // spawned once
+// // reads from a relay socket for incoming packets, removing the NAT entry if the connection is closed or an error occurs
+// pub async fn recv_loop(table: Arc<RwLock<HashMap<NatKey, NatValue>>>) {
+//     let result: anyhow::Result<()> = match &socket {
+//         RelaySocket::Tcp(stream) => {
+//             let mut buf = [0u8; 1500];
+//             loop {
+//                 match stream.readable().await {
+//                     Err(e) => break Err(e.into()),
+//                     Ok(()) => {}
+//                 }
+//                 match stream.try_read(&mut buf) {
+//                     Ok(0) => break Ok(()),
+//                     Ok(n) => {
+//                         let return_packet = &buf[..n];
+//
+//                         receive(return_packet, &socket, &key).await;
+//                     }
+//                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+//                     Err(e) => break Err(e.into()),
+//                 }
+//             }
+//         }
+//         RelaySocket::Udp(sock) => {
+//             let mut buf = [0u8; 1500];
+//             loop {
+//                 match sock.recv(&mut buf).await {
+//                     Ok(n) => {
+//                         let return_packet = &buf[..n];
+//                         receive(return_packet, &socket, &key).await;
+//                     }
+//                     Err(e) => break Err(e.into()),
+//                 }
+//             }
+//         }
+//     };
+//
+//     if let Err(e) = result {
+//         eprintln!("NAT recv_loop error for {:?}: {}", key, e);
+//     }
+//
+//     // removes the NAT entry
+//     table.write().await.remove(&key);
+// }
 
 // send a packet to the destination service through a relay socket
 // will quit if packet is empty. ipv6 is not supported

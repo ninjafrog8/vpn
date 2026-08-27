@@ -2,9 +2,9 @@ use anyhow::Result;
 use route_manager::{AsyncRouteManager, Route};
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
-use crate::parse_packet::{IpHeader, ParsedPacket};
-use crate::server_nat::{Nat, RelaySocket};
-use crate::server_tun::{ServerService, recv_loop, send, server_start};
+use crate::parse_packet::{IpHeader, ParsedPacket, ProtocolLayer};
+use crate::server_nat::{Nat, Protocol, RelaySocket};
+use crate::server_tun::{ServerService, send, server_start};
 use crate::{conf::Conf, routes::cleanup_routes};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -44,7 +44,25 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
 
                     match response {
                         Ok(n) => {
+                            let packet = ParsedPacket::new(destination_service_buffer.clone(), n)?;
+                            let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_header {
+                                IpHeader::IPv4 {
+                                    src_ip,
+                                    dst_ip,
+                                    src_port,
+                                    dst_port,
+                                    protocol,
+                                    ..
+                                } => (*src_ip, *dst_ip, *src_port, *dst_port, *protocol),
+                                IpHeader::IPv6 => return Err(anyhow::anyhow!("IPv6 is not supported in NAT table")),
+                            };
 
+                            let socket = RelaySocket {ip: dst_ip, port: dst_port, protocol: match protocol {
+                                    ProtocolLayer::TCP { .. } => Protocol::TCP,
+                                    ProtocolLayer::UDP => Protocol::UDP,
+                                },
+                            };
+                            let key = nat.get_key(&socket);
                         }
                         Err(e) => {
                             println!("Error reading from destination service: {}", e);

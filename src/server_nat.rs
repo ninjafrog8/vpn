@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use crate::parse_packet::{IpHeader, ParsedPacket, ProtocolLayer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Protocol {
+pub enum Protocol {
     TCP,
     UDP,
 }
@@ -32,7 +32,7 @@ pub struct NatKey {
 // }
 
 // the location of the proxy socket used to disguise the packets
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RelaySocket {
     pub ip: std::net::Ipv4Addr,
     pub port: u16,
@@ -46,6 +46,7 @@ struct NatValue {
 
 pub struct Nat {
     table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
+    rev_table: Arc<RwLock<HashMap<RelaySocket, NatKey>>>,
     free_spots: Arc<RwLock<VecDeque<(std::net::Ipv4Addr, u16)>>>,
 }
 
@@ -64,13 +65,20 @@ impl Nat {
 
         Ok(Self {
             table: Arc::new(RwLock::new(HashMap::new())),
+            rev_table: Arc::new(RwLock::new(HashMap::new())),
             free_spots: Arc::new(RwLock::new(spots)),
         })
+    }
+
+    pub async fn get_key(&self, socket: &RelaySocket) -> Option<NatKey> {
+        let rev_table = self.rev_table.read().await;
+        rev_table.get(socket).cloned()
     }
 
     // should be called on creation of the NAT. Creates an asynchronous process to automatically evict stale connections from the NAT table
     pub fn start(&self) -> JoinHandle<()> {
         let table_clone = Arc::clone(&self.table);
+        let rev_table_clone = Arc::clone(&self.rev_table);
         let spots_clone = Arc::clone(&self.free_spots);
 
         tokio::spawn(async move {
@@ -86,14 +94,20 @@ impl Nat {
                     let alive = now.duration_since(value.last_active).as_secs() < 300;
                     if !alive {
                         println!("NAT evicting stale connection: {:?}", key);
-                        evicted.push((value.socket.ip, value.socket.port));
+                        evicted.push(value.socket.clone());
                     }
                     alive
                 });
 
+                // could become a remove entry function and reused when connections are closed
                 if !evicted.is_empty() {
+                    let mut rev_table = rev_table_clone.write().await;
+                    for socket in &evicted {
+                        rev_table.remove(socket);
+                    }
+
                     let mut spots = spots_clone.write().await;
-                    spots.extend(evicted);
+                    spots.extend(evicted.into_iter().map(|socket| (socket.ip, socket.port)));
                 }
             }
         })
@@ -174,6 +188,12 @@ impl Nat {
                             },
                             last_active: Instant::now(),
                         });
+
+                        self.rev_table
+                            .write()
+                            .await
+                            .insert(entry.socket.clone(), key);
+
                         let socket_clone = entry.socket.clone();
 
                         println!(
