@@ -117,10 +117,10 @@ pub async fn send(
     let payload = spoof_packet_source(parsed_packet, socket.ip, socket.port);
 
     if let Ok(payload) = payload {
-        let payload = &payload.data[..payload.len];
+        // let payload = &payload.data[..payload.len];
         println!("Writing payload to service");
 
-        tun.send(payload).await?;
+        tun.send(&payload).await?;
     }
 
     // match &socket {
@@ -151,7 +151,7 @@ pub async fn send(
 /// receive a packet from the destination service through a relay socket, and return the packet data
 /// to send to the client through the TUN device
 /// does not support IPv6
-pub async fn receive(packet: ParsedPacket, nat: &Nat) -> anyhow::Result<PacketData> {
+pub async fn receive(packet: ParsedPacket, nat: &Nat) -> anyhow::Result<Vec<u8>> {
     let (_, dst_ip, _, dst_port, protocol) = match &packet.ip_header {
         IpHeader::IPv4 {
             src_ip,

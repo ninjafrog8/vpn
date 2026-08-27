@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.102"
+etherparse = "0.21.0"
 ipnet = "2.12.1"
 reqwest = "0.13.3"
 route_manager = { version = "0.2.11", features = ["async", "tokio"] }
