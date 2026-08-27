@@ -110,9 +110,10 @@ pub async fn send(
         anyhow::bail!("IPv6 not supported");
     };
 
-    if contents.len == 0 {
-        return Ok(());
-    }
+    // this was a bug as I think it blocks packets like TCP SYN packets
+    // if contents.len == 0 {
+    //     return Ok(());
+    // }
 
     let payload = spoof_packet_source(parsed_packet, socket.ip, socket.port);
 
@@ -121,6 +122,8 @@ pub async fn send(
         println!("Writing payload to service");
 
         tun.send(&payload).await?;
+    } else {
+        anyhow::bail!("Failed to spoof packet source: {}", payload.err().unwrap());
     }
 
     // match &socket {

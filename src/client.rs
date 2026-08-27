@@ -96,10 +96,10 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                     break Ok(());
                 }
 
-                // println!(
-                //     "Recieved packet {} from server",
-                //     String::from_utf8_lossy(&net_buf)
-                // );
+                println!(
+                    "Recieved packet {} from server",
+                    String::from_utf8_lossy(&net_buf)
+                );
             }
         }
     }

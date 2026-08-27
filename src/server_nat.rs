@@ -199,8 +199,17 @@ impl Nat {
                         let socket_clone = entry.socket.clone();
 
                         println!(
-                            "Creating entry for service request from {}:{}",
-                            key.src_ip, key.src_port
+                            "Creating entry for service request at {}:{} for ({}): {}:{}->{}:{}",
+                            socket_clone.ip,
+                            socket_clone.port,
+                            match protocol {
+                                ProtocolLayer::TCP { .. } => "TCP",
+                                ProtocolLayer::UDP => "UDP",
+                            },
+                            key.src_ip,
+                            key.src_port,
+                            key.dst_ip,
+                            key.dst_port,
                         );
 
                         // tokio::spawn(Self::recv_loop(

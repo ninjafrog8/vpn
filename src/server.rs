@@ -57,10 +57,11 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                     };
 
                     if let Ok(outbound_packet) = receive_result {
-                        let outbound_packet = &outbound_packet.data[..outbound_packet.len];
-                        let outcome = tun_write.send(outbound_packet).await;
+                        // let outbound_packet = &outbound_packet.data[..outbound_packet.len];
+                        println!("Sending returned packet to client: {:?}", outbound_packet);
+                        let outcome = tun_write.send(&outbound_packet).await;
                         if let Err(e) = outcome {
-                            println!("Error sending packet to client: {}", e);
+                            println!("Error sending returned packet to client: {}", e);
                         }
                     }
                 }
