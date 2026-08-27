@@ -1,3 +1,5 @@
+use ipnet::Ipv4Net;
+use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::{collections::HashMap, time::Instant};
@@ -22,10 +24,17 @@ struct NatKey {
     pub protocol: Protocol,
 }
 
+// #[derive(Clone)]
+// enum RelaySocket {
+//     Tcp(Arc<tokio::net::TcpStream>),
+//     Udp(Arc<tokio::net::UdpSocket>),
+// }
+
 #[derive(Clone)]
-enum RelaySocket {
-    Tcp(Arc<tokio::net::TcpStream>),
-    Udp(Arc<tokio::net::UdpSocket>),
+struct RelaySocket {
+    pub ip: std::net::Ipv4Addr,
+    pub port: u16,
+    pub protocol: Protocol,
 }
 
 struct NatValue {
@@ -35,6 +44,7 @@ struct NatValue {
 
 pub struct Nat {
     table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
+    free_spots: Arc<RwLock<VecDeque<(std::net::Ipv4Addr, u16)>>>,
 }
 
 pub async fn receive(packet: &[u8], socket: &RelaySocket, key: &NatKey) {
@@ -54,15 +64,27 @@ pub async fn receive(packet: &[u8], socket: &RelaySocket, key: &NatKey) {
 }
 
 impl Nat {
-    pub fn new() -> Self {
-        Self {
+    pub fn new(subnet: String) -> anyhow::Result<Self> {
+        let net: Ipv4Net = subnet.parse()?;
+        let addr = net
+            .hosts()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("No usable IP addresses in subnet"))?;
+
+        let spots = (1..=65535u16)
+            .map(|port| (addr, port))
+            .collect::<VecDeque<_>>();
+
+        Ok(Self {
             table: Arc::new(RwLock::new(HashMap::new())),
-        }
+            free_spots: Arc::new(RwLock::new(spots)),
+        })
     }
 
-    // start an asynchronous process to automatically evict stale connections from the NAT table
+    // should be called on creation of the NAT. Creates an asynchronous process to automatically evict stale connections from the NAT table
     pub fn start(&self) -> JoinHandle<()> {
         let table_clone = Arc::clone(&self.table);
+        let spots_clone = Arc::clone(&self.free_spots);
 
         tokio::spawn(async move {
             loop {
@@ -71,53 +93,23 @@ impl Nat {
                 let mut table = table_clone.write().await;
                 let now = Instant::now();
 
+                let mut evicted = Vec::new();
+
                 table.retain(|key, value| {
                     let alive = now.duration_since(value.last_active).as_secs() < 300;
                     if !alive {
                         println!("NAT evicting stale connection: {:?}", key);
+                        evicted.push((value.socket.ip, value.socket.port));
                     }
                     alive
                 });
-            }
-        })
-    }
 
-    // send a packet to the destination service through a relay socket
-    // will quit if packet is empty. ipv6 is not supported
-    pub async fn send(&self, socket: RelaySocket, ip_header: IpHeader) -> anyhow::Result<()> {
-        let IpHeader::IPv4 { contents, .. } = ip_header else {
-            anyhow::bail!("IPv6 not supported");
-        };
-
-        if contents.len == 0 {
-            return Ok(());
-        }
-
-        let payload = &contents.data[..contents.len];
-
-        match &socket {
-            RelaySocket::Tcp(stream) => {
-                let mut written = 0;
-                while written < payload.len() {
-                    stream.writable().await?;
-
-                    println!("Writing payload to service");
-
-                    // write the payload, however not sure if this will handle ack counters in the
-                    // packet correctly
-                    match stream.try_write(&payload[written..]) {
-                        Ok(n) => written += n,
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                        Err(e) => return Err(e.into()),
-                    }
+                if !evicted.is_empty() {
+                    let mut spots = spots_clone.write().await;
+                    spots.extend(evicted);
                 }
             }
-            RelaySocket::Udp(sock) => {
-                sock.send(payload).await?;
-            }
-        }
-
-        Ok(())
+        })
     }
 
     // reads from a relay socket for incoming packets, removing the NAT entry if the connection is closed or an error occurs
@@ -168,9 +160,13 @@ impl Nat {
         table.write().await.remove(&key);
     }
 
-    // inserts a packet into the NAT table, creating a new entry and opening a relay socket if necessary, and then sends the packet to the final service
+    // inserts a packet into the NAT table, creating a new entry and opening a relay socket if necessary, and returning the socket to use
     // currently does not support IPv6
-    pub async fn put(&self, packet_data: [u8; 1500], packet_length: usize) -> anyhow::Result<()> {
+    pub async fn put(
+        &self,
+        packet_data: [u8; 1500],
+        packet_length: usize,
+    ) -> anyhow::Result<RelaySocket> {
         let packet = ParsedPacket::new(packet_data, packet_length)?;
 
         let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_version {
@@ -182,7 +178,7 @@ impl Nat {
                 protocol,
                 ..
             } => (*src_ip, *dst_ip, *src_port, *dst_port, *protocol),
-            IpHeader::IPv6 => return Ok(()),
+            IpHeader::IPv6 => return Err(anyhow::anyhow!("IPv6 not supported in NAT table")),
         };
 
         let key = NatKey {
@@ -209,19 +205,23 @@ impl Nat {
         let current_socket = match existing {
             Some(socket) => socket,
             None => {
-                let socket: RelaySocket = match protocol {
-                    ProtocolLayer::TCP { .. } => {
-                        let stream =
-                            tokio::net::TcpStream::connect(format!("{}:{}", dst_ip, dst_port))
-                                .await?;
-                        RelaySocket::Tcp(Arc::new(stream))
-                    }
-                    ProtocolLayer::UDP => {
-                        let udp = tokio::net::UdpSocket::bind("0.0.0.0:0").await?;
-                        udp.connect(format!("{}:{}", dst_ip, dst_port)).await?;
-                        RelaySocket::Udp(Arc::new(udp))
-                    }
-                };
+                let (relay_socket_addr, relay_socket_port) =
+                    self.free_spots.write().await.pop_front().ok_or_else(|| {
+                        anyhow::anyhow!("No free spots available in NAT table for new connection")
+                    })?;
+                // let socket: RelaySocket = match protocol {
+                //     ProtocolLayer::TCP { .. } => {
+                //         let stream =
+                //             tokio::net::TcpStream::connect(format!("{}:{}", dst_ip, dst_port))
+                //                 .await?;
+                //         RelaySocket::Tcp(Arc::new(stream))
+                //     }
+                //     ProtocolLayer::UDP => {
+                //         let udp = tokio::net::UdpSocket::bind("0.0.0.0:0").await?;
+                //         udp.connect(format!("{}:{}", dst_ip, dst_port)).await?;
+                //         RelaySocket::Udp(Arc::new(udp))
+                //     }
+                // };
 
                 let mut table = self.table.write().await;
                 match table.entry(key) {
@@ -231,7 +231,14 @@ impl Nat {
                     }
                     Entry::Vacant(e) => {
                         let entry = e.insert(NatValue {
-                            socket,
+                            socket: RelaySocket {
+                                ip: relay_socket_addr,
+                                port: relay_socket_port,
+                                protocol: match protocol {
+                                    ProtocolLayer::TCP { .. } => Protocol::TCP,
+                                    ProtocolLayer::UDP => Protocol::UDP,
+                                },
+                            },
                             last_active: Instant::now(),
                         });
                         let socket_clone = entry.socket.clone();
@@ -253,8 +260,6 @@ impl Nat {
             }
         };
 
-        self.send(current_socket, packet.ip_version).await?;
-
-        Ok(())
+        Ok(current_socket)
     }
 }

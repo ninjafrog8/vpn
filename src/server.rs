@@ -14,6 +14,44 @@ async fn server_start(conf: Conf) -> Result<ServerService> {
     Ok(ServerService {})
 }
 
+// send a packet to the destination service through a relay socket
+// will quit if packet is empty. ipv6 is not supported
+pub async fn send(&self, socket: RelaySocket, ip_header: IpHeader) -> anyhow::Result<()> {
+    let IpHeader::IPv4 { contents, .. } = ip_header else {
+        anyhow::bail!("IPv6 not supported");
+    };
+
+    if contents.len == 0 {
+        return Ok(());
+    }
+
+    let payload = &contents.data[..contents.len];
+
+    match &socket {
+        RelaySocket::Tcp(stream) => {
+            let mut written = 0;
+            while written < payload.len() {
+                stream.writable().await?;
+
+                println!("Writing payload to service");
+
+                // write the payload, however not sure if this will handle ack counters in the
+                // packet correctly
+                match stream.try_write(&payload[written..]) {
+                    Ok(n) => written += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        RelaySocket::Udp(sock) => {
+            sock.send(payload).await?;
+        }
+    }
+
+    Ok(())
+}
+
 async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Result<()> {
     let socket = TcpSocket::new_v4()?;
 
@@ -48,8 +86,12 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                 }
                 Ok(bytes_read) => {
                     // insert packet into NAT
-                    if let Err(e) = nat.put(buffer.clone(), bytes_read).await {
-                        println!("NAT error for packet from {}: {}", addr, e);
+
+                    match nat.put(buffer.clone(), bytes_read).await {
+                        Err(e) => println!("NAT error for packet from {}: {}", addr, e),
+                        Ok(_) => {
+                            nat.send(current_socket, packet.ip_version).await?;
+                        }
                     }
 
                     // display receieved data
