@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use anyhow::Result;
 use ipnet::Ipv4Net;
 use route_manager::{AsyncRouteManager, Route};
@@ -12,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket};
 
 pub struct ServerService {
-    pub tun_device: AsyncDevice,
+    pub tun_device: Arc<AsyncDevice>,
     pub manager: AsyncRouteManager,
     pub global_route: Route,
 }
@@ -46,7 +48,7 @@ pub async fn server_start(conf: Conf) -> Result<ServerService> {
     route_manager.add(&global_route).await?;
 
     Ok(ServerService {
-        tun_device,
+        tun_device: Arc::new(tun_device),
         manager: route_manager,
         global_route: global_route,
     })
@@ -102,7 +104,7 @@ pub async fn server_start(conf: Conf) -> Result<ServerService> {
 pub async fn send(
     socket: RelaySocket,
     parsed_packet: ParsedPacket,
-    tun: &AsyncDevice,
+    tun: &Arc<AsyncDevice>,
 ) -> anyhow::Result<()> {
     let IpHeader::IPv4 { contents, .. } = parsed_packet.ip_header else {
         anyhow::bail!("IPv6 not supported");

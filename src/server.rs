@@ -1,5 +1,8 @@
+use std::sync::{Arc, RwLock};
+
 use anyhow::Result;
 use route_manager::{AsyncRouteManager, Route};
+use tokio::sync::Mutex;
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
 use crate::parse_packet::{IpHeader, ParsedPacket, ProtocolLayer};
@@ -28,82 +31,110 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
     let nat: Nat = Nat::new(conf.server.subnet)?;
     nat.start();
 
+    let nat = Arc::new(Mutex::new(nat));
+
+    let tun_read = Arc::clone(&server.tun_device);
+    let tun_write = Arc::clone(&server.tun_device);
+    let nat_for_receive = Arc::clone(&nat);
+
+    tokio::spawn(async move {
+        let mut destination_service_buffer = [0; 1500];
+
+        loop {
+            // read from the destination service stream
+            match tun_read.recv(&mut destination_service_buffer).await {
+                Ok(n) => {
+                    let packet = ParsedPacket::new(destination_service_buffer.clone(), n);
+                    if let Err(e) = packet {
+                        println!("Error parsing packet from destination service: {}", e);
+                        continue;
+                    }
+                    let packet = packet.unwrap();
+
+                    let receive_result = {
+                        let nat_guard = nat_for_receive.lock().await;
+                        receive(packet, &nat_guard).await
+                    };
+
+                    if let Ok(outbound_packet) = receive_result {
+                        let outbound_packet = &outbound_packet.data[..outbound_packet.len];
+                        let outcome = tun_write.send(outbound_packet).await;
+                        if let Err(e) = outcome {
+                            println!("Error sending packet to client: {}", e);
+                        }
+                    }
+                }
+                Err(e) => {
+                    println!("Error reading from destination service: {}", e);
+                    break;
+                }
+            }
+        }
+
+        // if let Err(e) = stream.write_all(&buffer[..n]).await {
+        //     println!("Failed to write to client: {}", e);
+        //     break;
+        // }
+    });
+
     loop {
         // accept a new connection and create a stream for it
         let (mut stream, addr) = listener.accept().await?;
         println!("Client connected from {}", addr);
 
-        loop {
+        let nat_for_put = Arc::clone(&nat);
+
+        let tun_write2 = Arc::clone(&server.tun_device);
+
+        tokio::spawn(async move {
             let mut client_buffer = [0; 1500];
-            let mut destination_service_buffer = [0; 1500];
 
-            tokio::select! {
-
-                // read from the destination service stream
-                response = server.tun_device.recv(&mut destination_service_buffer) => {
-
-                    match response {
-                        Ok(n) => {
-                            let packet = ParsedPacket::new(destination_service_buffer.clone(), n)?;
-                            if let Ok(outbound_packet) = receive(packet, &nat).await {
-                                let outbound_packet = &outbound_packet.data[..outbound_packet.len];
-                                let outcome = server.tun_device.send(outbound_packet).await;
-                                if let Err(e) = outcome {
-                                    println!("Error sending packet to client: {}", e);
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            println!("Error reading from destination service: {}", e);
-                            break;
-                        }
-                    }
-                }
-
-
-                    // if let Err(e) = stream.write_all(&buffer[..n]).await {
-                    //     println!("Failed to write to client: {}", e);
-                    //     break;
-                    // }
-
+            loop {
                 // read from the client stream
-                result = stream.read(&mut client_buffer) => {
-                    match result {
-
-                        // no data received, so connection is closed
-                        Ok(0) => {
-                            println!("Client {} disconnected safely.", addr);
-                            break;
+                match stream.read(&mut client_buffer).await {
+                    // no data received, so connection is closed
+                    Ok(0) => {
+                        println!("Client {} disconnected safely.", addr);
+                        break;
+                    }
+                    Ok(n) => {
+                        let packet = ParsedPacket::new(client_buffer.clone(), n);
+                        if let Err(e) = packet {
+                            println!("Error parsing packet from client {}: {}", addr, e);
+                            continue;
                         }
-                        Ok(n) => {
-                            let packet = ParsedPacket::new(client_buffer.clone(), n)?;
+                        let packet = packet.unwrap();
 
-                            // insert packet into NAT
-                            match nat.put(packet.clone()).await {
-                                Err(e) => println!("NAT error for packet from {}: {}", addr, e),
-                                Ok(socket) => {
-                                    let outcome = send(socket, packet, &server.tun_device).await;
-                                    if let Err(e) = outcome {
-                                        println!("Error sending packet to destination service: {}", e);
-                                    }
-                                    // nat.send(current_socket, packet.ip_version).await?;
+                        // insert packet into NAT
+                        let put_result = {
+                            let nat_guard = nat_for_put.lock().await;
+                            nat_guard.put(packet.clone()).await
+                        };
+
+                        match put_result {
+                            Err(e) => println!("NAT error for packet from {}: {}", addr, e),
+                            Ok(socket) => {
+                                let outcome = send(socket, packet, &tun_write2).await;
+                                if let Err(e) = outcome {
+                                    println!("Error sending packet to destination service: {}", e);
                                 }
+                                // nat.send(current_socket, packet.ip_version).await?;
                             }
+                        }
 
-                            // display receieved data
-                            println!(
-                                "Received from client: {}",
-                                String::from_utf8_lossy(&client_buffer[..n])
-                            );
-                        }
-                        Err(e) => {
-                            println!("Error reading from client {}: {}", addr, e);
-                            break;
-                        }
+                        // display receieved data
+                        println!(
+                            "Received from client: {}",
+                            String::from_utf8_lossy(&client_buffer[..n])
+                        );
+                    }
+                    Err(e) => {
+                        println!("Error reading from client {}: {}", addr, e);
+                        break;
                     }
                 }
             }
-        }
+        });
     }
 }
 

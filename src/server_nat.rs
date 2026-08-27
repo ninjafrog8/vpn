@@ -85,6 +85,8 @@ impl Nat {
             loop {
                 tokio::time::sleep(tokio::time::Duration::from_secs(30)).await;
 
+                // maybe could be improved by only taking a read lock if any modifications are
+                // actually needed
                 let mut table = table_clone.write().await;
                 let now = Instant::now();
 
