@@ -15,7 +15,7 @@ pub enum Protocol {
     UDP,
 }
 
-// the original true source and destination of the packet
+/// the original true source and destination of the packet
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NatKey {
     pub src_ip: std::net::Ipv4Addr,
@@ -31,7 +31,7 @@ pub struct NatKey {
 //     Udp(Arc<tokio::net::UdpSocket>),
 // }
 
-// the location of the proxy socket used to disguise the packets
+/// the location of the proxy socket used to disguise the packets
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RelaySocket {
     pub ip: std::net::Ipv4Addr,

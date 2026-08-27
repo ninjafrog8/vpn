@@ -3,8 +3,9 @@ use ipnet::Ipv4Net;
 use route_manager::{AsyncRouteManager, Route};
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
-use crate::parse_packet::IpHeader;
-use crate::server_nat::{Nat, RelaySocket};
+use crate::parse_packet::{IpHeader, PacketData, ParsedPacket, ProtocolLayer};
+use crate::server_nat::{Nat, NatKey, Protocol, RelaySocket};
+use crate::spoof_packet::{spoof_packet_destination, spoof_packet_source};
 use crate::{conf::Conf, routes::cleanup_routes};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -96,10 +97,14 @@ pub async fn server_start(conf: Conf) -> Result<ServerService> {
 //     table.write().await.remove(&key);
 // }
 
-// send a packet to the destination service through a relay socket
-// will quit if packet is empty. ipv6 is not supported
-pub async fn send(socket: RelaySocket, ip_header: IpHeader) -> anyhow::Result<()> {
-    let IpHeader::IPv4 { contents, .. } = ip_header else {
+/// send a packet to the destination service through a relay socket
+/// will quit if packet is empty. ipv6 is not supported
+pub async fn send(
+    socket: RelaySocket,
+    parsed_packet: ParsedPacket,
+    tun: &AsyncDevice,
+) -> anyhow::Result<()> {
+    let IpHeader::IPv4 { contents, .. } = parsed_packet.ip_header else {
         anyhow::bail!("IPv6 not supported");
     };
 
@@ -107,42 +112,81 @@ pub async fn send(socket: RelaySocket, ip_header: IpHeader) -> anyhow::Result<()
         return Ok(());
     }
 
-    let payload = &contents.data[..contents.len];
+    let payload = spoof_packet_source(parsed_packet, socket.ip, socket.port);
 
-    match &socket {
-        RelaySocket::Tcp(stream) => {
-            let mut written = 0;
-            while written < payload.len() {
-                stream.writable().await?;
+    if let Ok(payload) = payload {
+        let payload = &payload.data[..payload.len];
+        println!("Writing payload to service");
 
-                println!("Writing payload to service");
-
-                // write the payload, however not sure if this will handle ack counters in the
-                // packet correctly
-                match stream.try_write(&payload[written..]) {
-                    Ok(n) => written += n,
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Err(e) => return Err(e.into()),
-                }
-            }
-        }
-        RelaySocket::Udp(sock) => {
-            sock.send(payload).await?;
-        }
+        tun.send(payload).await?;
     }
+
+    // match &socket {
+    // RelaySocket::Tcp(stream) => {
+    //     let mut written = 0;
+    //     while written < payload.len() {
+    //         stream.writable().await?;
+    //
+    //         println!("Writing payload to service");
+    //
+    //         // write the payload, however not sure if this will handle ack counters in the
+    //         // packet correctly
+    //         match stream.try_write(&payload[written..]) {
+    //             Ok(n) => written += n,
+    //             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+    //             Err(e) => return Err(e.into()),
+    //         }
+    //     }
+    // }
+    // RelaySocket::Udp(sock) => {
+    //     sock.send(payload).await?;
+    // }
+    // }
 
     Ok(())
 }
 
-pub async fn receive(packet: &[u8], socket: &RelaySocket, key: &NatKey) {
+/// receive a packet from the destination service through a relay socket, and return the packet data
+/// to send to the client through the TUN device
+/// does not support IPv6
+pub async fn receive(packet: ParsedPacket, nat: &Nat) -> anyhow::Result<PacketData> {
+    let (_, dst_ip, _, dst_port, protocol) = match &packet.ip_header {
+        IpHeader::IPv4 {
+            src_ip,
+            dst_ip,
+            src_port,
+            dst_port,
+            protocol,
+            ..
+        } => (*src_ip, *dst_ip, *src_port, *dst_port, *protocol),
+        IpHeader::IPv6 => return Err(anyhow::anyhow!("IPv6 is not supported in NAT table")),
+    };
+
+    let socket = RelaySocket {
+        ip: dst_ip,
+        port: dst_port,
+        protocol: match protocol {
+            ProtocolLayer::TCP { .. } => Protocol::TCP,
+            ProtocolLayer::UDP => Protocol::UDP,
+        },
+    };
+    let key: NatKey = nat
+        .get_key(&socket)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("No NAT entry found for packet from destination service"))?;
+
     println!(
         "send from {}:{}->{}:{} Packet: {}",
         key.dst_ip,
         key.dst_port,
         key.src_ip,
         key.src_port,
-        String::from_utf8_lossy(packet)
-    )
+        String::from_utf8_lossy(&packet.data[..packet.length])
+    );
+
+    let packet_data = spoof_packet_destination(packet, key.src_ip, key.src_port)?;
+
+    Ok(packet_data)
 
     // reverse search to find packet from port
     // create new packet with same contents

@@ -4,7 +4,7 @@ use tun_rs::{AsyncDevice, DeviceBuilder};
 
 use crate::parse_packet::{IpHeader, ParsedPacket, ProtocolLayer};
 use crate::server_nat::{Nat, Protocol, RelaySocket};
-use crate::server_tun::{ServerService, send, server_start};
+use crate::server_tun::{ServerService, receive, send, server_start};
 use crate::{conf::Conf, routes::cleanup_routes};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -45,24 +45,13 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                     match response {
                         Ok(n) => {
                             let packet = ParsedPacket::new(destination_service_buffer.clone(), n)?;
-                            let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_header {
-                                IpHeader::IPv4 {
-                                    src_ip,
-                                    dst_ip,
-                                    src_port,
-                                    dst_port,
-                                    protocol,
-                                    ..
-                                } => (*src_ip, *dst_ip, *src_port, *dst_port, *protocol),
-                                IpHeader::IPv6 => return Err(anyhow::anyhow!("IPv6 is not supported in NAT table")),
-                            };
-
-                            let socket = RelaySocket {ip: dst_ip, port: dst_port, protocol: match protocol {
-                                    ProtocolLayer::TCP { .. } => Protocol::TCP,
-                                    ProtocolLayer::UDP => Protocol::UDP,
-                                },
-                            };
-                            let key = nat.get_key(&socket);
+                            if let Ok(outbound_packet) = receive(packet, &nat).await {
+                                let outbound_packet = &outbound_packet.data[..outbound_packet.len];
+                                let outcome = server.tun_device.send(outbound_packet).await;
+                                if let Err(e) = outcome {
+                                    println!("Error sending packet to client: {}", e);
+                                }
+                            }
                         }
                         Err(e) => {
                             println!("Error reading from destination service: {}", e);
@@ -93,7 +82,10 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                             match nat.put(packet.clone()).await {
                                 Err(e) => println!("NAT error for packet from {}: {}", addr, e),
                                 Ok(socket) => {
-                                    send(socket, packet.ip_header).await?;
+                                    let outcome = send(socket, packet, &server.tun_device).await;
+                                    if let Err(e) = outcome {
+                                        println!("Error sending packet to destination service: {}", e);
+                                    }
                                     // nat.send(current_socket, packet.ip_version).await?;
                                 }
                             }
