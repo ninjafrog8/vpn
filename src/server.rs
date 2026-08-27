@@ -2,9 +2,9 @@ use anyhow::Result;
 use route_manager::{AsyncRouteManager, Route};
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
-use crate::parse_packet::IpHeader;
+use crate::parse_packet::{IpHeader, ParsedPacket};
 use crate::server_nat::{Nat, RelaySocket};
-use crate::server_tun::{ServerService, server_start};
+use crate::server_tun::{ServerService, recv_loop, send, server_start};
 use crate::{conf::Conf, routes::cleanup_routes};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -34,38 +34,63 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
         println!("Client connected from {}", addr);
 
         loop {
-            let mut buffer = [0; 1500];
+            let mut client_buffer = [0; 1500];
+            let mut destination_service_buffer = [0; 1500];
 
-            match stream.read(&mut buffer).await {
-                // no data received, so connection is closed
-                Ok(0) => {
-                    println!("Client {} disconnected safely.", addr);
-                    break;
-                }
-                Ok(bytes_read) => {
-                    // insert packet into NAT
+            tokio::select! {
 
-                    match nat.put(buffer.clone(), bytes_read).await {
-                        Err(e) => println!("NAT error for packet from {}: {}", addr, e),
-                        Ok(socket) => {
-                            nat.send(current_socket, packet.ip_version).await?;
+                // read from the destination service stream
+                response = server.tun_device.recv(&mut destination_service_buffer) => {
+
+                    match response {
+                        Ok(n) => {
+
+                        }
+                        Err(e) => {
+                            println!("Error reading from destination service: {}", e);
+                            break;
                         }
                     }
+                }
 
-                    // display receieved data
-                    println!(
-                        "Received from client: {}",
-                        String::from_utf8_lossy(&buffer[..bytes_read])
-                    );
 
-                    // if let Err(e) = stream.write_all(&buffer[..bytes_read]).await {
+                    // if let Err(e) = stream.write_all(&buffer[..n]).await {
                     //     println!("Failed to write to client: {}", e);
                     //     break;
                     // }
-                }
-                Err(e) => {
-                    println!("Error reading from client {}: {}", addr, e);
-                    break;
+
+                // read from the client stream
+                result = stream.read(&mut client_buffer) => {
+                    match result {
+
+                        // no data received, so connection is closed
+                        Ok(0) => {
+                            println!("Client {} disconnected safely.", addr);
+                            break;
+                        }
+                        Ok(n) => {
+                            let packet = ParsedPacket::new(client_buffer.clone(), n)?;
+
+                            // insert packet into NAT
+                            match nat.put(packet.clone()).await {
+                                Err(e) => println!("NAT error for packet from {}: {}", addr, e),
+                                Ok(socket) => {
+                                    send(socket, packet.ip_header).await?;
+                                    // nat.send(current_socket, packet.ip_version).await?;
+                                }
+                            }
+
+                            // display receieved data
+                            println!(
+                                "Received from client: {}",
+                                String::from_utf8_lossy(&client_buffer[..n])
+                            );
+                        }
+                        Err(e) => {
+                            println!("Error reading from client {}: {}", addr, e);
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -85,5 +110,6 @@ pub async fn run_server(conf: Conf) -> Result<()> {
     }
 
     println!("Exiting...");
+    cleanup_routes(&mut server.manager, &vec![server.global_route]).await;
     return Ok(());
 }

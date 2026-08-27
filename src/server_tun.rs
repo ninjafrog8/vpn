@@ -11,9 +11,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket};
 
 pub struct ServerService {
-    tun_device: AsyncDevice,
-    manager: AsyncRouteManager,
-    global_route: Route,
+    pub tun_device: AsyncDevice,
+    pub manager: AsyncRouteManager,
+    pub global_route: Route,
 }
 
 pub async fn server_start(conf: Conf) -> Result<ServerService> {
@@ -53,11 +53,7 @@ pub async fn server_start(conf: Conf) -> Result<ServerService> {
 
 // spawned once
 // reads from a relay socket for incoming packets, removing the NAT entry if the connection is closed or an error occurs
-async fn recv_loop(
-    socket: RelaySocket,
-    key: NatKey,
-    table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
-) {
+pub async fn recv_loop(table: Arc<RwLock<HashMap<NatKey, NatValue>>>) {
     let result: anyhow::Result<()> = match &socket {
         RelaySocket::Tcp(stream) => {
             let mut buf = [0u8; 1500];

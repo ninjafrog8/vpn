@@ -101,14 +101,8 @@ impl Nat {
 
     // inserts a packet into the NAT table, creating a new entry and opening a relay socket if necessary, and returning the socket to use
     // currently does not support IPv6
-    pub async fn put(
-        &self,
-        packet_data: [u8; 1500],
-        packet_length: usize,
-    ) -> anyhow::Result<RelaySocket> {
-        let packet = ParsedPacket::new(packet_data, packet_length)?;
-
-        let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_version {
+    pub async fn put(&self, packet: ParsedPacket) -> anyhow::Result<RelaySocket> {
+        let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_header {
             IpHeader::IPv4 {
                 src_ip,
                 dst_ip,

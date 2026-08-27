@@ -56,6 +56,7 @@ impl fmt::Display for ProtocolLayer {
 }
 
 // IPv6 is not yet supported
+#[derive(Clone)]
 pub enum IpHeader {
     IPv4 {
         src_ip: Ipv4Addr,
@@ -71,10 +72,11 @@ pub enum IpHeader {
     IPv6,
 }
 
+#[derive(Clone)]
 pub struct ParsedPacket {
     pub data: [u8; 1500],
     pub length: usize,
-    pub ip_version: IpHeader,
+    pub ip_header: IpHeader,
 }
 
 impl ParsedPacket {
@@ -92,12 +94,12 @@ impl ParsedPacket {
         Ok(Self {
             data,
             length,
-            ip_version,
+            ip_header: ip_version,
         })
     }
 
     pub fn display(&self) -> String {
-        match &self.ip_version {
+        match &self.ip_header {
             IpHeader::IPv4 {
                 src_ip,
                 dst_ip,
@@ -228,7 +230,7 @@ fn parse_ipv4(data: &[u8; 1500], length: usize) -> Result<IpHeader> {
 }
 
 pub fn should_display(packet: &ParsedPacket) -> bool {
-    match &packet.ip_version {
+    match &packet.ip_header {
         IpHeader::IPv6 => false,
         IpHeader::IPv4 {
             is_broadcast,
