@@ -189,7 +189,9 @@ pub async fn run_client(conf: Conf) -> Result<()> {
             println!("Ctrl+C detected!");
         }
         result = client_process(&mut client, conf.clone()) => {
-            result?;
+            result.unwrap_or_else(|e| {
+                println!("Error in client process: {}", e);
+            });
         }
     }
 
