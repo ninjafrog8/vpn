@@ -3,34 +3,6 @@ use std::fmt;
 use std::net::Ipv4Addr;
 
 #[derive(Copy, Clone)]
-pub struct PacketData {
-    pub data: [u8; 1500],
-    pub len: usize,
-}
-
-impl PacketData {
-    pub fn new(data: [u8; 1500], len: usize) -> Self {
-        Self { data, len }
-    }
-}
-
-impl fmt::Display for PacketData {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s: String = self.data[..self.len]
-            .iter()
-            .map(|&b| {
-                if b.is_ascii_graphic() || b == b' ' {
-                    b as char
-                } else {
-                    '.'
-                }
-            })
-            .collect();
-        write!(f, "{}", s)
-    }
-}
-
-#[derive(Copy, Clone)]
 pub enum ProtocolLayer {
     TCP {
         is_syn: bool,
@@ -71,7 +43,6 @@ pub enum IpHeader {
 
         src_port: u16,
         dst_port: u16,
-        contents: PacketData,
     },
     IPv6,
 }
@@ -112,8 +83,16 @@ impl ParsedPacket {
                 is_broadcast,
                 src_port,
                 dst_port,
-                contents,
             } => {
+                let layer7_offset = match protocol {
+                    ProtocolLayer::TCP { .. } => {
+                        let tcp_header_words = self.data[layer4_offset + 12] >> 4;
+                        layer4_offset + (tcp_header_words as usize) * 4
+                    }
+                    ProtocolLayer::UDP => layer4_offset + 8,
+                };
+                let payload_size = self.length.saturating_sub(layer7_offset);
+
                 format!(
                     "IPv4 {}:{}→{}:{}, offset: {}, {}, broadcast: {}, payload size: {} bytes, size: {}",
                     src_ip,
@@ -123,7 +102,7 @@ impl ParsedPacket {
                     layer4_offset,
                     protocol,
                     is_broadcast,
-                    contents.len,
+                    payload_size,
                     self.length
                 )
             }
@@ -136,28 +115,12 @@ fn parse_tcp(
     data: &[u8; 1500],
     layer4_offset: usize,
     length: usize,
-) -> Result<(ProtocolLayer, u16, u16, PacketData)> {
+) -> Result<(ProtocolLayer, u16, u16)> {
     if length < layer4_offset + 20 {
         return Err(anyhow!("Truncated TCP header"));
     }
 
     let flags = data[layer4_offset + 13];
-    let tcp_header_words = data[layer4_offset + 12] >> 4;
-    let tcp_header_length = (tcp_header_words * 4) as usize;
-    let layer7_offset = layer4_offset + tcp_header_length;
-
-    let mut payload_contents: [u8; 1500] = [0; 1500];
-    let mut payload_size = 0;
-
-    if length > layer7_offset {
-        payload_size = length - layer7_offset;
-
-        if payload_size > 1500 {
-            payload_size = 1500;
-        }
-        payload_contents[..payload_size]
-            .copy_from_slice(&data[layer7_offset..(layer7_offset + payload_size)]);
-    }
 
     Ok((
         ProtocolLayer::TCP {
@@ -167,39 +130,14 @@ fn parse_tcp(
         },
         u16::from_be_bytes([data[layer4_offset], data[layer4_offset + 1]]),
         u16::from_be_bytes([data[layer4_offset + 2], data[layer4_offset + 3]]),
-        PacketData::new(payload_contents, payload_size),
     ))
 }
 
-fn parse_udp(
-    data: &[u8; 1500],
-    layer4_offset: usize,
-    length: usize,
-) -> Result<(ProtocolLayer, u16, u16, PacketData)> {
+fn parse_udp(data: &[u8; 1500], layer4_offset: usize) -> Result<(ProtocolLayer, u16, u16)> {
     let src_port = u16::from_be_bytes([data[layer4_offset], data[layer4_offset + 1]]);
     let dst_port = u16::from_be_bytes([data[layer4_offset + 2], data[layer4_offset + 3]]);
 
-    let layer7_offset = layer4_offset + 8;
-
-    let mut payload_contents: [u8; 1500] = [0; 1500];
-    let mut payload_size = 0;
-
-    if length > layer7_offset {
-        payload_size = length - layer7_offset;
-
-        if payload_size > 1500 {
-            payload_size = 1500;
-        }
-        payload_contents[..payload_size]
-            .copy_from_slice(&data[layer7_offset..(layer7_offset + payload_size)]);
-    }
-
-    Ok((
-        ProtocolLayer::UDP,
-        src_port,
-        dst_port,
-        PacketData::new(payload_contents, payload_size),
-    ))
+    Ok((ProtocolLayer::UDP, src_port, dst_port))
 }
 
 fn parse_ipv4(data: &[u8; 1500], length: usize) -> Result<IpHeader> {
@@ -212,9 +150,9 @@ fn parse_ipv4(data: &[u8; 1500], length: usize) -> Result<IpHeader> {
     let src_ip = Ipv4Addr::new(data[12], data[13], data[14], data[15]);
     let dst_ip = Ipv4Addr::new(data[16], data[17], data[18], data[19]);
 
-    let (protocol, src_port, dst_port, contents) = match data[9] {
+    let (protocol, src_port, dst_port) = match data[9] {
         6 => parse_tcp(data, layer4_offset, length)?,
-        17 => parse_udp(data, layer4_offset, length)?,
+        17 => parse_udp(data, layer4_offset)?,
         v => return Err(anyhow!("unknown protocol: {}", v)),
     };
 
@@ -229,7 +167,6 @@ fn parse_ipv4(data: &[u8; 1500], length: usize) -> Result<IpHeader> {
         is_broadcast,
         src_port,
         dst_port,
-        contents,
     })
 }
 

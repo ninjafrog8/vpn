@@ -58,7 +58,7 @@ pub async fn send(
     parsed_packet: ParsedPacket,
     tun: &Arc<AsyncDevice>,
 ) -> anyhow::Result<()> {
-    let IpHeader::IPv4 { contents, .. } = parsed_packet.ip_header else {
+    let IpHeader::IPv4 { .. } = parsed_packet.ip_header else {
         anyhow::bail!("IPv6 not supported");
     };
 
