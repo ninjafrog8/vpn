@@ -1,7 +1,7 @@
 use ipnet::Ipv4Net;
 use std::collections::VecDeque;
-use std::collections::hash_map::Entry;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{collections::HashMap, time::Instant};
 
 use tokio::sync::RwLock;
@@ -49,14 +49,15 @@ pub struct RelaySocket {
 }
 
 struct NatValue {
-    pub last_active: Instant,
+    pub last_active: AtomicU64,
     pub socket: RelaySocket,
 }
 
 pub struct Nat {
-    table: Arc<RwLock<HashMap<NatKey, NatValue>>>,
+    table: Arc<RwLock<HashMap<NatKey, Arc<NatValue>>>>,
     rev_table: Arc<RwLock<HashMap<RelaySocket, NatKey>>>,
     free_spots: Arc<RwLock<VecDeque<(std::net::Ipv4Addr, u16)>>>,
+    start: Instant,
 }
 
 impl Nat {
@@ -77,6 +78,7 @@ impl Nat {
             table: Arc::new(RwLock::new(HashMap::new())),
             rev_table: Arc::new(RwLock::new(HashMap::new())),
             free_spots: Arc::new(RwLock::new(spots)),
+            start: Instant::now(),
         })
     }
 
@@ -90,20 +92,20 @@ impl Nat {
         let table_clone = Arc::clone(&self.table);
         let rev_table_clone = Arc::clone(&self.rev_table);
         let spots_clone = Arc::clone(&self.free_spots);
+        let start = self.start;
 
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(tokio::time::Duration::from_secs(30)).await;
 
-                // maybe could be improved by only taking a read lock if any modifications are
-                // actually needed
                 let mut table = table_clone.write().await;
-                let now = Instant::now();
+                let now_ms = start.elapsed().as_millis() as u64;
 
                 let mut evicted = Vec::new();
 
                 table.retain(|key, value| {
-                    let alive = now.duration_since(value.last_active).as_secs() < 300;
+                    let alive =
+                        now_ms.saturating_sub(value.last_active.load(Ordering::Relaxed)) < 300_000;
                     if !alive {
                         println!("NAT evicting stale connection: {:?}", key);
                         evicted.push(value.socket.clone());
@@ -148,90 +150,55 @@ impl Nat {
             protocol: protocol.into(),
         };
 
-        let existing = {
-            let mut table = self.table.write().await;
-            if let Entry::Occupied(mut e) = table.entry(key) {
-                e.get_mut().last_active = Instant::now();
-                Some(e.get().socket.clone())
-            } else {
-                None
+        let now_ms = self.start.elapsed().as_millis() as u64;
+
+        {
+            let table = self.table.read().await;
+            if let Some(entry) = table.get(&key) {
+                entry.last_active.store(now_ms, Ordering::Relaxed);
+                return Ok((entry.socket.clone(), false));
             }
+        }
+
+        let mut table = self.table.write().await;
+
+        if let Some(entry) = table.get(&key) {
+            entry.last_active.store(now_ms, Ordering::Relaxed);
+            return Ok((entry.socket.clone(), false));
+        }
+
+        let (relay_socket_addr, relay_socket_port) =
+            self.free_spots.write().await.pop_front().ok_or_else(|| {
+                anyhow::anyhow!("No free spots available in NAT table for new connection")
+            })?;
+
+        let socket = RelaySocket {
+            ip: relay_socket_addr,
+            port: relay_socket_port,
+            protocol: protocol.into(),
         };
 
-        let mut is_new_connection = false;
+        table.insert(
+            key,
+            Arc::new(NatValue {
+                socket: socket.clone(),
+                last_active: AtomicU64::new(now_ms),
+            }),
+        );
 
-        let current_socket = match existing {
-            Some(socket) => socket,
-            None => {
-                let (relay_socket_addr, relay_socket_port) =
-                    self.free_spots.write().await.pop_front().ok_or_else(|| {
-                        anyhow::anyhow!("No free spots available in NAT table for new connection")
-                    })?;
-                // let socket: RelaySocket = match protocol {
-                //     ProtocolLayer::TCP { .. } => {
-                //         let stream =
-                //             tokio::net::TcpStream::connect(format!("{}:{}", dst_ip, dst_port))
-                //                 .await?;
-                //         RelaySocket::Tcp(Arc::new(stream))
-                //     }
-                //     ProtocolLayer::UDP => {
-                //         let udp = tokio::net::UdpSocket::bind("0.0.0.0:0").await?;
-                //         udp.connect(format!("{}:{}", dst_ip, dst_port)).await?;
-                //         RelaySocket::Udp(Arc::new(udp))
-                //     }
-                // };
+        self.rev_table.write().await.insert(socket.clone(), key);
 
-                let mut table = self.table.write().await;
-                match table.entry(key) {
-                    // this code might be repeated at line 147?
-                    Entry::Occupied(mut e) => {
-                        e.get_mut().last_active = Instant::now();
-                        e.get().socket.clone()
-                    }
-                    Entry::Vacant(e) => {
-                        is_new_connection = true;
-                        let entry = e.insert(NatValue {
-                            socket: RelaySocket {
-                                ip: relay_socket_addr,
-                                port: relay_socket_port,
-                                protocol: protocol.into(),
-                            },
-                            last_active: Instant::now(),
-                        });
+        println!(
+            "Creating entry for service request at {}:{} for ({:?}): {}:{}->{}:{}",
+            socket.ip,
+            socket.port,
+            socket.protocol,
+            key.src_ip,
+            key.src_port,
+            key.dst_ip,
+            key.dst_port,
+        );
 
-                        self.rev_table
-                            .write()
-                            .await
-                            .insert(entry.socket.clone(), key);
-
-                        let socket_clone = entry.socket.clone();
-
-                        println!(
-                            "Creating entry for service request at {}:{} for ({}): {}:{}->{}:{}",
-                            socket_clone.ip,
-                            socket_clone.port,
-                            match protocol {
-                                ProtocolLayer::TCP { .. } => "TCP",
-                                ProtocolLayer::UDP => "UDP",
-                            },
-                            key.src_ip,
-                            key.src_port,
-                            key.dst_ip,
-                            key.dst_port,
-                        );
-
-                        // tokio::spawn(Self::recv_loop(
-                        //     socket_clone.clone(),
-                        //     key,
-                        //     Arc::clone(&self.table),
-                        // ));
-
-                        socket_clone
-                    }
-                }
-            }
-        };
-
-        Ok((current_socket, is_new_connection))
+        Ok((socket, true))
     }
 }
