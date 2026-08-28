@@ -170,13 +170,10 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                 return Err(anyhow::anyhow!("Received packet size exceeds buffer size"));
             }
 
-            match tcp_read.read_exact(&mut net_buf[..n]).await {
-                Ok(n) => n,
-                Err(e) => {
-                    println!("Error reading from server: {}", e);
-                    return Err(e.into());
-                }
-            };
+            if let Err(e) = tcp_read.read_exact(&mut net_buf[..n]).await {
+                println!("Error reading from server: {}", e);
+                return Err(e.into());
+            }
 
             if n == 0 {
                 println!("End");

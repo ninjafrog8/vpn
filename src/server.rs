@@ -27,7 +27,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
     socket.set_reuseaddr(true)?;
     socket
         .bind(format!("{}", conf.server.location).parse()?)
-        .expect(format!("could not open port at {}", conf.server.location).as_str());
+        .expect(&format!("could not open port at {}", conf.server.location));
     println!(
         "Server up at {}! Waiting for a client...",
         conf.server.location
@@ -49,18 +49,19 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
 
     tokio::spawn(async move {
         let shared = shared_for_receive;
-        let mut destination_service_buffer = [0; 1500];
+        let mut destination_service_buffer = [0u8; 1500];
 
         loop {
             // read from the destination service stream
             match shared.tun.recv(&mut destination_service_buffer).await {
                 Ok(n) => {
-                    let packet = ParsedPacket::new(destination_service_buffer.clone(), n);
-                    if let Err(e) = packet {
-                        println!("Error parsing packet from destination service: {}", e);
-                        continue;
-                    }
-                    let packet = packet.unwrap();
+                    let packet = match ParsedPacket::new(destination_service_buffer.clone(), n) {
+                        Ok(packet) => packet,
+                        Err(e) => {
+                            println!("Error parsing packet from destination service: {}", e);
+                            continue;
+                        }
+                    };
                     let receive_result = receive(packet, &shared.nat).await;
 
                     match receive_result {
@@ -148,12 +149,13 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                     break;
                 }
 
-                let packet = ParsedPacket::new(client_buffer.clone(), n);
-                if let Err(e) = packet {
-                    println!("Error parsing packet from client {}: {}", addr, e);
-                    continue;
-                }
-                let packet = packet.unwrap();
+                let packet = match ParsedPacket::new(client_buffer.clone(), n) {
+                    Ok(packet) => packet,
+                    Err(e) => {
+                        println!("Error parsing packet from client {}: {}", addr, e);
+                        continue;
+                    }
+                };
 
                 // insert packet into NAT
                 let put_result = shared.nat.put(&packet).await;
