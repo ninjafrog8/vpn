@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use anyhow::Result;
 use route_manager::{AsyncRouteManager, Route};
 use tokio::{
@@ -14,7 +16,7 @@ use crate::{
 };
 
 pub struct ClientService {
-    tun_device: AsyncDevice,
+    tun_device: Arc<AsyncDevice>,
     manager: AsyncRouteManager,
     global_route: Route,
 }
@@ -24,7 +26,7 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 
     // # network device
     let ip = "10.0.0.1";
-    let tun_device = DeviceBuilder::new()
+    let tun_device: AsyncDevice = DeviceBuilder::new()
         .name("LeapVPN")
         .ipv4(ip, 24, None)
         .mtu(1400)
@@ -45,7 +47,7 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
     route_manager.add(&global_route).await?;
 
     Ok(ClientService {
-        tun_device,
+        tun_device: Arc::new(tun_device),
         manager: route_manager,
         global_route: global_route,
     })
@@ -67,11 +69,14 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
         // buffer of packets read from stream (from server)
         let mut net_buf = [0u8; 1500];
 
+        let device_read = Arc::clone(&client.tun_device);
+        let device_write = Arc::clone(&client.tun_device);
+
         // runs whichever asynchronous func is ready first and runs that branch
         tokio::select! {
 
             // checks if any packets captured from TUN, and writes them to the server
-            response = client.tun_device.recv(&mut tun_buf) => {
+            response = device_read.recv(&mut tun_buf) => {
 
                 let n = response?;
 
@@ -100,6 +105,12 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                     "Recieved packet {} from server",
                     String::from_utf8_lossy(&net_buf)
                 );
+
+                let packet = &net_buf[..n];
+                device_write.send(packet).await.unwrap_or_else(|e| {
+                    println!("Error sending packet to TUN device: {}", e);
+                    return 0;
+                });
             }
         }
     }
