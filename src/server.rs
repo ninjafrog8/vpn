@@ -104,6 +104,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
     loop {
         // accept a new connection and create a stream for it
         let (stream, addr) = listener.accept().await?;
+        stream.set_nodelay(true)?;
         println!("Client connected from {}", addr);
 
         // split the tcp stream into read and write halves

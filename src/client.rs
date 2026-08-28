@@ -102,6 +102,7 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
     // open tcp connection at server
     let stream: TcpStream = socket.connect(conf.server.location.parse()?).await?;
+    stream.set_nodelay(true)?;
 
     // split the tcp stream into read and write halves
     let (mut tcp_read, mut tcp_write) = stream.into_split();
