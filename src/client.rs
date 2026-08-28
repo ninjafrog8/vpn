@@ -3,16 +3,14 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use default_net::interface::get_default_interface_index;
 use route_manager::{AsyncRouteManager, Route};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpSocket, TcpStream},
-};
+use tokio::net::{TcpSocket, TcpStream};
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
 use crate::{
     conf::Conf,
     parse_packet::{ParsedPacket, should_display},
     routes::cleanup_routes,
+    socket::{read_framed_packet, write_framed_packet},
 };
 
 pub struct ClientService {
@@ -133,12 +131,7 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                         p.display()
                     );
 
-                    if let Err(e) = tcp_write.write_u16(n as u16).await {
-                        println!("Error writing to server: {}", e);
-                        return Err(e.into());
-                    }
-
-                    if let Err(e) = tcp_write.write_all(packet).await {
+                    if let Err(e) = write_framed_packet(&mut tcp_write, packet).await {
                         println!("Error writing to server: {}", e);
                         return Err(e.into());
                     }
@@ -153,27 +146,13 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
         loop {
             // reads any packets from the server
-            let n = match tcp_read.read_u16().await {
-                Ok(n) => n as usize,
+            let n = match read_framed_packet(&mut tcp_read, &mut net_buf).await {
+                Ok(n) => n,
                 Err(e) => {
                     println!("Error reading from server: {}", e);
                     return Err(e.into());
                 }
             };
-
-            if n > net_buf.len() {
-                println!(
-                    "Received packet size {} exceeds buffer size {}",
-                    n,
-                    net_buf.len()
-                );
-                return Err(anyhow::anyhow!("Received packet size exceeds buffer size"));
-            }
-
-            if let Err(e) = tcp_read.read_exact(&mut net_buf[..n]).await {
-                println!("Error reading from server: {}", e);
-                return Err(e.into());
-            }
 
             if n == 0 {
                 println!("End");

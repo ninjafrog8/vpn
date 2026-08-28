@@ -9,9 +9,9 @@ use tun_rs::AsyncDevice;
 use crate::parse_packet::{IpHeader, ParsedPacket};
 use crate::server_nat::Nat;
 use crate::server_tun::{ServerService, receive, send, server_start};
+use crate::socket::{read_framed_packet, write_framed_packet};
 use crate::{conf::Conf, routes::cleanup_routes};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket};
 
 #[derive(Clone)]
@@ -85,13 +85,8 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                             let mut stream_guard = client_stream.lock().await;
 
                             if let Err(e) =
-                                stream_guard.write_u16(outbound_packet.len() as u16).await
+                                write_framed_packet(&mut *stream_guard, &outbound_packet).await
                             {
-                                println!("Error sending returned packet to client: {}", e);
-                                continue;
-                            }
-
-                            if let Err(e) = stream_guard.write_all(&outbound_packet).await {
                                 println!("Error sending returned packet to client: {}", e);
                                 continue;
                             }
@@ -126,28 +121,13 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
             let mut client_buffer = [0u8; 1500];
 
             loop {
-                let n = match stream_read.read_u16().await {
-                    Ok(n) => n as usize,
+                let n = match read_framed_packet(&mut stream_read, &mut client_buffer).await {
+                    Ok(n) => n,
                     Err(e) => {
                         println!("Error reading from client {}: {}", addr, e);
                         break;
                     }
                 };
-
-                if n > client_buffer.len() {
-                    println!(
-                        "Received packet size {} from client {} exceeds buffer size {}",
-                        n,
-                        addr,
-                        client_buffer.len()
-                    );
-                    break;
-                }
-
-                if let Err(e) = stream_read.read_exact(&mut client_buffer[..n]).await {
-                    println!("Error reading from client {}: {}", addr, e);
-                    break;
-                }
 
                 let packet = match ParsedPacket::new(client_buffer.clone(), n) {
                     Ok(packet) => packet,
