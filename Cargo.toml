@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.102"
+default-net = "0.22.0"
 etherparse = "0.21.0"
 ipnet = "2.12.1"
 reqwest = "0.13.3"

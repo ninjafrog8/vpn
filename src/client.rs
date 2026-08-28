@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use default_net::{get_default_gateway, interface::get_default_interface_index};
 use route_manager::{AsyncRouteManager, Route};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -18,7 +19,7 @@ use crate::{
 pub struct ClientService {
     tun_device: Arc<AsyncDevice>,
     manager: AsyncRouteManager,
-    global_route: Route,
+    routes: Vec<Route>,
 }
 
 async fn client_start(conf: Conf) -> Result<ClientService> {
@@ -39,17 +40,60 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 
     let mut route_manager = AsyncRouteManager::new()?;
 
-    let global_route = Route::new("1.1.1.1".parse()?, 32)
+    // let default_gateway = get_default_gateway()
+    //     .map_err(|e| anyhow::anyhow!("Failed to get default gateway: {}", e))?;
+    // let physical_if_index = default_gateway.interface_index;
+
+    let physical_interface_index = get_default_interface_index()
+        .ok_or_else(|| anyhow::anyhow!("Failed to get default interface"))?;
+
+    let server_ip = conf
+        .server
+        .location
+        .split(':')
+        .next()
+        .ok_or(anyhow::anyhow!("Malformed server location in conf"))?
+        .parse()?;
+
+    println!("{}", server_ip);
+
+    let server_route = Route::new(server_ip, 32).with_if_index(physical_interface_index);
+
+    route_manager
+        .add(&server_route)
+        .await
+        .context("Failed to add server /32 route")?;
+
+    // good for testing
+    // let global_route = Route::new("1.1.1.1".parse()?, 32)
+    //     .with_if_index(if_index)
+    //     .with_metric(1);
+    // // todo this may also needs error handling
+    // route_manager.add(&global_route).await?;
+
+    // apparently safer
+    let global_route_1 = Route::new("0.0.0.0".parse()?, 1)
+        .with_if_index(if_index)
+        .with_metric(1);
+    let global_route_2 = Route::new("128.0.0.0".parse()?, 1)
         .with_if_index(if_index)
         .with_metric(1);
 
-    // todo this may also needs error handling
-    route_manager.add(&global_route).await?;
+    route_manager
+        .add(&global_route_1)
+        .await
+        .context("Failed to add 0.0.0.0/1 route")?;
+    route_manager
+        .add(&global_route_2)
+        .await
+        .context("Failed to add 128.0.0.0/1 route")?;
+
+    println!("Routing tables set up! Server route: {}", server_route);
 
     Ok(ClientService {
         tun_device: Arc::new(tun_device),
         manager: route_manager,
-        global_route: global_route,
+        routes: vec![global_route_1, global_route_2, server_route],
     })
 }
 
@@ -63,14 +107,14 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
     // split the tcp stream into read and write halves
     let (mut tcp_read, mut tcp_write) = stream.into_split();
 
+    let device_read = Arc::clone(&client.tun_device);
+    let device_write = Arc::clone(&client.tun_device);
+
     loop {
         // buffer of packets read from TUN device
         let mut tun_buf = [0u8; 1500];
         // buffer of packets read from stream (from server)
         let mut net_buf = [0u8; 1500];
-
-        let device_read = Arc::clone(&client.tun_device);
-        let device_write = Arc::clone(&client.tun_device);
 
         // runs whichever asynchronous func is ready first and runs that branch
         tokio::select! {
@@ -129,6 +173,6 @@ pub async fn run_client(conf: Conf) -> Result<()> {
     }
 
     println!("Exiting...");
-    cleanup_routes(&mut client.manager, &vec![client.global_route]).await;
+    cleanup_routes(&mut client.manager, &client.routes).await;
     return Ok(());
 }

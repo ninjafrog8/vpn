@@ -23,7 +23,7 @@ pub async fn server_start(conf: Conf) -> Result<ServerService> {
     // todo may be worth checking if the route already exists
 
     // # network device
-    let ip = "10.0.0.1";
+    let ip = "10.0.0.2";
 
     let net: Ipv4Net = conf.server.subnet.parse()?;
 
