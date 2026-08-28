@@ -6,7 +6,6 @@ use route_manager::{AsyncRouteManager, Route};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpSocket, TcpStream},
-    task::JoinHandle,
 };
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
@@ -132,6 +131,12 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                         n,
                         p.display()
                     );
+
+                    if let Err(e) = tcp_write.write_u16(n as u16).await {
+                        println!("Error writing to server: {}", e);
+                        return Err(e.into());
+                    }
+
                     if let Err(e) = tcp_write.write_all(packet).await {
                         println!("Error writing to server: {}", e);
                         return Err(e.into());
@@ -147,7 +152,24 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
         loop {
             // reads any packets from the server
-            let n = match tcp_read.read(&mut net_buf).await {
+            let n = match tcp_read.read_u16().await {
+                Ok(n) => n as usize,
+                Err(e) => {
+                    println!("Error reading from server: {}", e);
+                    return Err(e.into());
+                }
+            };
+
+            if n > net_buf.len() {
+                println!(
+                    "Received packet size {} exceeds buffer size {}",
+                    n,
+                    net_buf.len()
+                );
+                return Err(anyhow::anyhow!("Received packet size exceeds buffer size"));
+            }
+
+            match tcp_read.read_exact(&mut net_buf[..n]).await {
                 Ok(n) => n,
                 Err(e) => {
                     println!("Error reading from server: {}", e);

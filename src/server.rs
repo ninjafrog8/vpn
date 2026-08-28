@@ -75,15 +75,18 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                 continue;
                             }
 
-                            let outcome = stream
-                                .unwrap()
-                                .lock()
-                                .await
-                                .write_all(&outbound_packet)
-                                .await;
+                            let mut stream_guard = stream.unwrap().lock().await;
 
-                            if let Err(e) = outcome {
+                            if let Err(e) =
+                                stream_guard.write_u16(outbound_packet.len() as u16).await
+                            {
                                 println!("Error sending returned packet to client: {}", e);
+                                continue;
+                            }
+
+                            if let Err(e) = stream_guard.write_all(&outbound_packet).await {
+                                println!("Error sending returned packet to client: {}", e);
+                                continue;
                             }
                         }
                         Err(e) => {
@@ -116,74 +119,83 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
         let stream_write_arc = Arc::new(Mutex::new(stream_write));
 
         tokio::spawn(async move {
-            let mut client_buffer = [0; 1500];
+            let mut client_buffer = [0u8; 1500];
 
             loop {
-                // read from the client stream
-                match stream_read.read(&mut client_buffer).await {
-                    // no data received, so connection is closed
-                    Ok(0) => {
-                        println!("Client {} disconnected safely.", addr);
-                        break;
-                    }
-                    Ok(n) => {
-                        let packet = ParsedPacket::new(client_buffer.clone(), n);
-                        if let Err(e) = packet {
-                            println!("Error parsing packet from client {}: {}", addr, e);
-                            continue;
-                        }
-                        let packet = packet.unwrap();
-
-                        // insert packet into NAT
-                        let put_result = {
-                            let nat_guard = nat_for_put.lock().await;
-                            nat_guard.put(&packet).await
-                        };
-
-                        match put_result {
-                            Err(e) => println!("NAT error for packet from {}: {}", addr, e),
-                            Ok((socket, is_new_connection)) => {
-                                // this could be simplified by moving it up, by force reading the
-                                // first packet when the client first connects
-                                if is_new_connection {
-                                    // virtual ip
-                                    let client_ip = match &packet.ip_header {
-                                        IpHeader::IPv4 { src_ip, .. } => *src_ip,
-                                        IpHeader::IPv6 => {
-                                            println!("IPv6 is not supported yet.");
-                                            continue;
-                                        }
-                                    };
-                                    println!(
-                                        "New connection from client {} with virtual IP {}",
-                                        addr, client_ip
-                                    );
-                                    clients_for_receive2
-                                        .write()
-                                        .await
-                                        .insert(client_ip, Arc::clone(&stream_write_arc));
-                                    verbose_println!(
-                                        "Added client {} with virtual IP {} to clients map",
-                                        addr,
-                                        client_ip
-                                    )
-                                }
-
-                                let outcome = send(socket, packet, &tun_write2).await;
-                                if let Err(e) = outcome {
-                                    println!("Error sending packet to destination service: {}", e);
-                                }
-                            }
-                        }
-
-                        // display receieved data
-                        verbose_println!("Received packet of {} bytes from client", n);
-                    }
+                let n = match stream_read.read_u16().await {
+                    Ok(n) => n as usize,
                     Err(e) => {
                         println!("Error reading from client {}: {}", addr, e);
                         break;
                     }
+                };
+
+                if n > client_buffer.len() {
+                    println!(
+                        "Received packet size {} from client {} exceeds buffer size {}",
+                        n,
+                        addr,
+                        client_buffer.len()
+                    );
+                    break;
                 }
+
+                if let Err(e) = stream_read.read_exact(&mut client_buffer[..n]).await {
+                    println!("Error reading from client {}: {}", addr, e);
+                    break;
+                }
+
+                let packet = ParsedPacket::new(client_buffer.clone(), n);
+                if let Err(e) = packet {
+                    println!("Error parsing packet from client {}: {}", addr, e);
+                    continue;
+                }
+                let packet = packet.unwrap();
+
+                // insert packet into NAT
+                let put_result = {
+                    let nat_guard = nat_for_put.lock().await;
+                    nat_guard.put(&packet).await
+                };
+
+                match put_result {
+                    Err(e) => println!("NAT error for packet from {}: {}", addr, e),
+                    Ok((socket, is_new_connection)) => {
+                        // this could be simplified by moving it up, by force reading the
+                        // first packet when the client first connects
+                        if is_new_connection {
+                            // virtual ip
+                            let client_ip = match &packet.ip_header {
+                                IpHeader::IPv4 { src_ip, .. } => *src_ip,
+                                IpHeader::IPv6 => {
+                                    println!("IPv6 is not supported yet.");
+                                    continue;
+                                }
+                            };
+                            println!(
+                                "New connection from client {} with virtual IP {}",
+                                addr, client_ip
+                            );
+                            clients_for_receive2
+                                .write()
+                                .await
+                                .insert(client_ip, Arc::clone(&stream_write_arc));
+                            verbose_println!(
+                                "Added client {} with virtual IP {} to clients map",
+                                addr,
+                                client_ip
+                            )
+                        }
+
+                        let outcome = send(socket, packet, &tun_write2).await;
+                        if let Err(e) = outcome {
+                            println!("Error sending packet to destination service: {}", e);
+                        }
+                    }
+                }
+
+                // display receieved data
+                verbose_println!("Received packet of {} bytes from client", n);
             }
         });
     }
