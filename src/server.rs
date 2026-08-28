@@ -2,13 +2,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use route_manager::{AsyncRouteManager, Route};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::{Mutex, RwLock};
-use tun_rs::{AsyncDevice, DeviceBuilder};
 
-use crate::parse_packet::{IpHeader, ParsedPacket, ProtocolLayer};
-use crate::server_nat::{Nat, Protocol, RelaySocket};
+use crate::parse_packet::{IpHeader, ParsedPacket};
+use crate::server_nat::Nat;
 use crate::server_tun::{ServerService, receive, send, server_start};
 use crate::{conf::Conf, routes::cleanup_routes};
 
@@ -103,11 +101,11 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
 
     loop {
         // accept a new connection and create a stream for it
-        let (mut stream, addr) = listener.accept().await?;
+        let (stream, addr) = listener.accept().await?;
         println!("Client connected from {}", addr);
 
         // split the tcp stream into read and write halves
-        let (mut stream_read, mut stream_write) = stream.into_split();
+        let (mut stream_read, stream_write) = stream.into_split();
 
         let nat_for_put = Arc::clone(&nat);
 
@@ -115,7 +113,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
 
         let clients_for_receive2 = Arc::clone(&clients);
 
-        let mut stream_write_arc = Arc::new(Mutex::new(stream_write));
+        let stream_write_arc = Arc::new(Mutex::new(stream_write));
 
         tokio::spawn(async move {
             let mut client_buffer = [0; 1500];
@@ -139,7 +137,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                         // insert packet into NAT
                         let put_result = {
                             let nat_guard = nat_for_put.lock().await;
-                            nat_guard.put(packet.clone()).await
+                            nat_guard.put(&packet).await
                         };
 
                         match put_result {

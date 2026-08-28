@@ -5,13 +5,10 @@ use ipnet::Ipv4Net;
 use route_manager::{AsyncRouteManager, Route};
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
-use crate::parse_packet::{IpHeader, PacketData, ParsedPacket, ProtocolLayer};
-use crate::server_nat::{Nat, NatKey, Protocol, RelaySocket};
+use crate::parse_packet::{IpHeader, ParsedPacket};
+use crate::server_nat::{Nat, NatKey, RelaySocket};
 use crate::spoof_packet::{spoof_packet_destination, spoof_packet_source};
-use crate::{conf::Conf, routes::cleanup_routes};
-
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpSocket};
+use crate::conf::Conf;
 
 pub struct ServerService {
     pub tun_device: Arc<AsyncDevice>,
@@ -99,10 +96,7 @@ pub async fn receive(
     let socket = RelaySocket {
         ip: dst_ip,
         port: dst_port,
-        protocol: match protocol {
-            ProtocolLayer::TCP { .. } => Protocol::TCP,
-            ProtocolLayer::UDP => Protocol::UDP,
-        },
+        protocol: protocol.into(),
     };
     let key: NatKey = nat
         .get_key(&socket)

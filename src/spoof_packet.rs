@@ -1,7 +1,7 @@
 use std::net::Ipv4Addr;
 
 use crate::{
-    parse_packet::{IpHeader, PacketData, ParsedPacket, ProtocolLayer},
+    parse_packet::{IpHeader, ParsedPacket},
     server_nat::Protocol,
 };
 
@@ -51,10 +51,7 @@ pub fn spoof_packet(
             data[layer4_offset..layer4_offset + 2].copy_from_slice(&src_port_bytes);
             data[layer4_offset + 2..layer4_offset + 4].copy_from_slice(&dst_port_bytes);
 
-            match protocol {
-                ProtocolLayer::TCP { .. } => Protocol::TCP,
-                ProtocolLayer::UDP => Protocol::UDP,
-            }
+            protocol.into()
         }
         IpHeader::IPv6 => {
             anyhow::bail!("IPv6 is not supported");

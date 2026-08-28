@@ -15,6 +15,15 @@ pub enum Protocol {
     UDP,
 }
 
+impl From<ProtocolLayer> for Protocol {
+    fn from(protocol: ProtocolLayer) -> Self {
+        match protocol {
+            ProtocolLayer::TCP { .. } => Protocol::TCP,
+            ProtocolLayer::UDP => Protocol::UDP,
+        }
+    }
+}
+
 /// the original true source and destination of the packet
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NatKey {
@@ -118,7 +127,7 @@ impl Nat {
 
     // inserts a packet into the NAT table, creating a new entry and opening a relay socket if necessary, and returning the socket to use
     // currently does not support IPv6
-    pub async fn put(&self, packet: ParsedPacket) -> anyhow::Result<(RelaySocket, bool)> {
+    pub async fn put(&self, packet: &ParsedPacket) -> anyhow::Result<(RelaySocket, bool)> {
         let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_header {
             IpHeader::IPv4 {
                 src_ip,
@@ -136,10 +145,7 @@ impl Nat {
             src_port,
             dst_ip,
             dst_port,
-            protocol: match protocol {
-                ProtocolLayer::TCP { .. } => Protocol::TCP,
-                ProtocolLayer::UDP => Protocol::UDP,
-            },
+            protocol: protocol.into(),
         };
 
         let existing = {
@@ -188,10 +194,7 @@ impl Nat {
                             socket: RelaySocket {
                                 ip: relay_socket_addr,
                                 port: relay_socket_port,
-                                protocol: match protocol {
-                                    ProtocolLayer::TCP { .. } => Protocol::TCP,
-                                    ProtocolLayer::UDP => Protocol::UDP,
-                                },
+                                protocol: protocol.into(),
                             },
                             last_active: Instant::now(),
                         });

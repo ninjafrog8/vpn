@@ -1,6 +1,4 @@
-use anyhow::Result;
 use route_manager::{AsyncRouteManager, Route};
-use tun_rs::{AsyncDevice, DeviceBuilder};
 
 pub async fn cleanup(manager: &mut AsyncRouteManager, route: &Route) {
     if let Err(e) = manager.delete(route).await {

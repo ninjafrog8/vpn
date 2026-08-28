@@ -1,18 +1,17 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use default_net::{get_default_gateway, interface::get_default_interface_index};
+use default_net::interface::get_default_interface_index;
 use route_manager::{AsyncRouteManager, Route};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpSocket, TcpStream},
-    stream,
+    net::{TcpSocket, TcpStream},
 };
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
 use crate::{
-    conf::{self, Conf},
-    parse_packet::{IpHeader, ParsedPacket, should_display},
+    conf::Conf,
+    parse_packet::{ParsedPacket, should_display},
     routes::cleanup_routes,
 };
 
@@ -102,7 +101,7 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
     println!("Client up. Supposed to use {}", conf.client.location);
 
     // open tcp connection at server
-    let mut stream: TcpStream = socket.connect(conf.server.location.parse()?).await?;
+    let stream: TcpStream = socket.connect(conf.server.location.parse()?).await?;
 
     // split the tcp stream into read and write halves
     let (mut tcp_read, mut tcp_write) = stream.into_split();
