@@ -67,15 +67,18 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                 outbound_packet.len()
                             );
 
-                            let clients = clients_for_receive.read().await;
-                            let stream = clients.get(&client_ip);
+                            let stream = {
+                                let clients = clients_for_receive.read().await;
+                                clients.get(&client_ip).cloned()
+                            };
 
                             if stream.is_none() {
                                 println!("No client found for IP: {}", client_ip);
                                 continue;
                             }
 
-                            let mut stream_guard = stream.unwrap().lock().await;
+                            let stream = stream.unwrap();
+                            let mut stream_guard = stream.lock().await;
 
                             if let Err(e) =
                                 stream_guard.write_u16(outbound_packet.len() as u16).await
