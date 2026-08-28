@@ -118,7 +118,7 @@ impl Nat {
 
     // inserts a packet into the NAT table, creating a new entry and opening a relay socket if necessary, and returning the socket to use
     // currently does not support IPv6
-    pub async fn put(&self, packet: ParsedPacket) -> anyhow::Result<RelaySocket> {
+    pub async fn put(&self, packet: ParsedPacket) -> anyhow::Result<(RelaySocket, bool)> {
         let (src_ip, dst_ip, src_port, dst_port, protocol) = match &packet.ip_header {
             IpHeader::IPv4 {
                 src_ip,
@@ -152,6 +152,8 @@ impl Nat {
             }
         };
 
+        let mut is_new_connection = false;
+
         let current_socket = match existing {
             Some(socket) => socket,
             None => {
@@ -175,11 +177,13 @@ impl Nat {
 
                 let mut table = self.table.write().await;
                 match table.entry(key) {
+                    // this code might be repeated at line 147?
                     Entry::Occupied(mut e) => {
                         e.get_mut().last_active = Instant::now();
                         e.get().socket.clone()
                     }
                     Entry::Vacant(e) => {
+                        is_new_connection = true;
                         let entry = e.insert(NatValue {
                             socket: RelaySocket {
                                 ip: relay_socket_addr,
@@ -225,6 +229,6 @@ impl Nat {
             }
         };
 
-        Ok(current_socket)
+        Ok((current_socket, is_new_connection))
     }
 }
