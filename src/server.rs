@@ -172,19 +172,22 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                     continue;
                                 }
                             };
-                            println!(
-                                "New connection from client {} with virtual IP {}",
-                                addr, client_ip
-                            );
-                            clients_for_receive2
+                            let result = clients_for_receive2
                                 .write()
                                 .await
                                 .insert(client_ip, Arc::clone(&stream_write_arc));
-                            verbose_println!(
-                                "Added client {} with virtual IP {} to clients map",
-                                addr,
-                                client_ip
-                            )
+
+                            if result.is_none() {
+                                println!(
+                                    "New connection from client {} with virtual IP {}",
+                                    addr, client_ip
+                                );
+                                verbose_println!(
+                                    "Added client {} with virtual IP {} to clients map",
+                                    addr,
+                                    client_ip
+                                )
+                            }
                         }
 
                         let outcome = send(socket, packet, &tun_write2).await;
