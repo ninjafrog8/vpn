@@ -109,12 +109,12 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
     let device_read = Arc::clone(&client.tun_device);
     let device_write = Arc::clone(&client.tun_device);
 
-    loop {
-        // buffer of packets read from TUN device
-        let mut tun_buf = [0u8; 1500];
-        // buffer of packets read from stream (from server)
-        let mut net_buf = [0u8; 1500];
+    // buffer of packets read from TUN device
+    let mut tun_buf = [0u8; 1500];
+    // buffer of packets read from stream (from server)
+    let mut net_buf = [0u8; 1500];
 
+    loop {
         // runs whichever asynchronous func is ready first and runs that branch
         tokio::select! {
 
