@@ -48,7 +48,11 @@ impl fmt::Display for ProtocolLayer {
                 is_fin,
                 is_rst,
             } => {
-                write!(f, "TCP [SYN:{} FIN:{} RST:{}]", is_syn, is_fin, is_rst)
+                write!(
+                    f,
+                    "TCP [SYN:{} FIN:{} RST:{}]",
+                    *is_syn as i32, *is_fin as i32, *is_rst as i32
+                )
             }
             ProtocolLayer::UDP => write!(f, "UDP"),
         }
@@ -111,7 +115,7 @@ impl ParsedPacket {
                 contents,
             } => {
                 format!(
-                    "IPv4 {}:{}→{}:{}, offset: {}, {}, broadcast: {}, payload: \"{}\", size: {}",
+                    "IPv4 {}:{}→{}:{}, offset: {}, {}, broadcast: {}, payload size: {} bytes, size: {}",
                     src_ip,
                     src_port,
                     dst_ip,
@@ -119,7 +123,7 @@ impl ParsedPacket {
                     layer4_offset,
                     protocol,
                     is_broadcast,
-                    contents,
+                    contents.len,
                     self.length
                 )
             }

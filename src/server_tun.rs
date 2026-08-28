@@ -183,12 +183,8 @@ pub async fn receive(
         .ok_or_else(|| anyhow::anyhow!("No NAT entry found for packet from destination service"))?;
 
     println!(
-        "send from {}:{}->{}:{} Packet: {}",
-        key.dst_ip,
-        key.dst_port,
-        key.src_ip,
-        key.src_port,
-        String::from_utf8_lossy(&packet.data[..packet.length])
+        "Preparing packet with {} bytes for route: {}:{}->{}:{}",
+        packet.length, key.dst_ip, key.dst_port, key.src_ip, key.src_port,
     );
 
     let packet_data = spoof_packet_destination(packet, key.src_ip, key.src_port)?;

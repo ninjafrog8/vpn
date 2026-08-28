@@ -129,7 +129,7 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                 if let Ok(p) = ParsedPacket::new(tun_buf, n) {
                     if should_display(&p) {
                         if let crate::parse_packet::IpHeader::IPv4 { protocol: crate::parse_packet::ProtocolLayer::TCP { .. }, .. } = &p.ip_header {
-                            println!("{}", p.display());
+                            println!("Sending packet of {} bytes to server:\n  ({})", n, p.display());
                             tcp_write.write_all(packet).await?;
                         }
                     }
@@ -145,10 +145,7 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                     break Ok(());
                 }
 
-                println!(
-                    "Recieved packet {} from server",
-                    String::from_utf8_lossy(&net_buf)
-                );
+                println!("Received packet of {} bytes from server", n);
 
                 let packet = &net_buf[..n];
                 device_write.send(packet).await.unwrap_or_else(|e| {

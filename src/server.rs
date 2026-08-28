@@ -76,7 +76,10 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                     match receive_result {
                         Ok((outbound_packet, client_ip)) => {
                             // let outbound_packet = &outbound_packet.data[..outbound_packet.len];
-                            println!("Sending returned packet to client: {:?}", outbound_packet);
+                            println!(
+                                "Sending returned packet of {} bytes to client",
+                                outbound_packet.len()
+                            );
 
                             let clients = clients_for_receive.read().await;
                             let stream = clients.get(&client_ip);
@@ -195,10 +198,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                         }
 
                         // display receieved data
-                        println!(
-                            "Received from client: {}",
-                            String::from_utf8_lossy(&client_buffer[..n])
-                        );
+                        println!( "Received packet of {} bytes from client", n);
                     }
                     Err(e) => {
                         println!("Error reading from client {}: {}", addr, e);
