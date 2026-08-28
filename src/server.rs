@@ -31,8 +31,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
     let nat: Nat = Nat::new(conf.server.subnet)?;
     nat.start();
 
-    // should use RWLOCK !!
-    let nat = Arc::new(Mutex::new(nat));
+    let nat = Arc::new(nat);
 
     let tun_read = Arc::clone(&server.tun_device);
     let nat_for_receive = Arc::clone(&nat);
@@ -55,10 +54,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                         continue;
                     }
                     let packet = packet.unwrap();
-                    let receive_result = {
-                        let nat_guard = nat_for_receive.lock().await;
-                        receive(packet, &nat_guard).await
-                    };
+                    let receive_result = receive(packet, &nat_for_receive).await;
 
                     match receive_result {
                         Ok((outbound_packet, client_ip)) => {
@@ -156,10 +152,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                 let packet = packet.unwrap();
 
                 // insert packet into NAT
-                let put_result = {
-                    let nat_guard = nat_for_put.lock().await;
-                    nat_guard.put(&packet).await
-                };
+                let put_result = nat_for_put.put(&packet).await;
 
                 match put_result {
                     Err(e) => println!("NAT error for packet from {}: {}", addr, e),
