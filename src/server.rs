@@ -59,14 +59,14 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                     }
                     let packet = packet.unwrap();
 
-                    // virtual ip
-                    let client_ip = match &packet.ip_header {
-                        IpHeader::IPv4 { dst_ip, .. } => *dst_ip,
-                        IpHeader::IPv6 => {
-                            println!("IPv6 is not supported yet.");
-                            continue;
-                        }
-                    };
+                    // // virtual ip
+                    // let client_ip = match &packet.ip_header {
+                    //     IpHeader::IPv4 { dst_ip, .. } => *dst_ip,
+                    //     IpHeader::IPv6 => {
+                    //         println!("IPv6 is not supported yet.");
+                    //         continue;
+                    //     }
+                    // };
 
                     let receive_result = {
                         let nat_guard = nat_for_receive.lock().await;
@@ -74,7 +74,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                     };
 
                     match receive_result {
-                        Ok(outbound_packet) => {
+                        Ok((outbound_packet, client_ip)) => {
                             // let outbound_packet = &outbound_packet.data[..outbound_packet.len];
                             println!("Sending returned packet to client: {:?}", outbound_packet);
 
@@ -172,10 +172,18 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                             continue;
                                         }
                                     };
+                                    println!(
+                                        "New connection from client {} with virtual IP {}",
+                                        addr, client_ip
+                                    );
                                     clients_for_receive2
                                         .write()
                                         .await
                                         .insert(client_ip, Arc::clone(&stream_write_arc));
+                                    println!(
+                                        "Added client {} with virtual IP {} to clients map",
+                                        addr, client_ip
+                                    )
                                 }
 
                                 let outcome = send(socket, packet, &tun_write2).await;

@@ -151,10 +151,12 @@ pub async fn send(
     Ok(())
 }
 
-/// receive a packet from the destination service through a relay socket, and return the packet data
-/// to send to the client through the TUN device
+/// receive a packet from the destination service through a relay socket, and return the spoofed packet data , and the client IP address used, to send to the client through the TUN device
 /// does not support IPv6
-pub async fn receive(packet: ParsedPacket, nat: &Nat) -> anyhow::Result<Vec<u8>> {
+pub async fn receive(
+    packet: ParsedPacket,
+    nat: &Nat,
+) -> anyhow::Result<(Vec<u8>, std::net::Ipv4Addr)> {
     let (_, dst_ip, _, dst_port, protocol) = match &packet.ip_header {
         IpHeader::IPv4 {
             src_ip,
@@ -191,7 +193,7 @@ pub async fn receive(packet: ParsedPacket, nat: &Nat) -> anyhow::Result<Vec<u8>>
 
     let packet_data = spoof_packet_destination(packet, key.src_ip, key.src_port)?;
 
-    Ok(packet_data)
+    Ok((packet_data, key.src_ip))
 
     // reverse search to find packet from port
     // create new packet with same contents
