@@ -31,6 +31,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
     let nat: Nat = Nat::new(conf.server.subnet)?;
     nat.start();
 
+    // should use RWLOCK !!
     let nat = Arc::new(Mutex::new(nat));
 
     let tun_read = Arc::clone(&server.tun_device);
