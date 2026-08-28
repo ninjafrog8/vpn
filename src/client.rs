@@ -6,6 +6,7 @@ use route_manager::{AsyncRouteManager, Route};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpSocket, TcpStream},
+    task::JoinHandle,
 };
 use tun_rs::{AsyncDevice, DeviceBuilder};
 
@@ -109,49 +110,75 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
     let device_read = Arc::clone(&client.tun_device);
     let device_write = Arc::clone(&client.tun_device);
 
-    // buffer of packets read from TUN device
-    let mut tun_buf = [0u8; 1500];
-    // buffer of packets read from stream (from server)
-    let mut net_buf = [0u8; 1500];
-
-    loop {
-        // runs whichever asynchronous func is ready first and runs that branch
-        tokio::select! {
-
+    let mut read_tun = tokio::spawn(async move {
+        // buffer of packets read from TUN device
+        let mut tun_buf = [0u8; 1500];
+        loop {
             // checks if any packets captured from TUN, and writes them to the server
-            response = device_read.recv(&mut tun_buf) => {
+            let n = match device_read.recv(&mut tun_buf).await {
+                Ok(n) => n,
+                Err(e) => {
+                    println!("Error reading from TUN device: {}", e);
+                    return Err(e.into());
+                }
+            };
 
-                let n = response?;
+            let packet = &tun_buf[..n];
 
-                let packet = &tun_buf[..n];
-
-                if let Ok(p) = ParsedPacket::new(tun_buf, n) {
-                    if should_display(&p) {
-                        verbose_println!("Sending packet of {} bytes to server:\n  ({})", n, p.display());
-                        tcp_write.write_all(packet).await?;
+            if let Ok(p) = ParsedPacket::new(tun_buf, n) {
+                if should_display(&p) {
+                    verbose_println!(
+                        "Sending packet of {} bytes to server:\n  ({})",
+                        n,
+                        p.display()
+                    );
+                    if let Err(e) = tcp_write.write_all(packet).await {
+                        println!("Error writing to server: {}", e);
+                        return Err(e.into());
                     }
                 }
-
-            }
-
-            // reads any packets from the server
-            response = tcp_read.read(&mut net_buf) => {
-                let n = response?;
-                if n == 0 {
-                    println!("End");
-                    break Ok(());
-                }
-
-                verbose_println!("Received packet of {} bytes from server", n);
-
-                let packet = &net_buf[..n];
-                device_write.send(packet).await.unwrap_or_else(|e| {
-                    println!("Error sending packet to TUN device: {}", e);
-                    return 0;
-                });
             }
         }
-    }
+    });
+
+    let mut read_server = tokio::spawn(async move {
+        // buffer of packets read from stream (from server)
+        let mut net_buf = [0u8; 1500];
+
+        loop {
+            // reads any packets from the server
+            let n = match tcp_read.read(&mut net_buf).await {
+                Ok(n) => n,
+                Err(e) => {
+                    println!("Error reading from server: {}", e);
+                    return Err(e.into());
+                }
+            };
+
+            if n == 0 {
+                println!("End");
+                return Ok(());
+            }
+
+            verbose_println!("Received packet of {} bytes from server", n);
+
+            let packet = &net_buf[..n];
+            if let Err(e) = device_write.send(packet).await {
+                println!("Error sending packet to TUN device: {}", e);
+                return Err(e.into());
+            }
+        }
+    });
+
+    let result = tokio::select! {
+        res = &mut read_tun => res.map_err(anyhow::Error::from).and_then(|r| r),
+        res = &mut read_server => res.map_err(anyhow::Error::from).and_then(|r| r),
+    };
+
+    read_tun.abort();
+    read_server.abort();
+
+    result
 }
 
 pub async fn run_client(conf: Conf) -> Result<()> {

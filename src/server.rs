@@ -164,7 +164,8 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                         .insert(client_ip, Arc::clone(&stream_write_arc));
                                     verbose_println!(
                                         "Added client {} with virtual IP {} to clients map",
-                                        addr, client_ip
+                                        addr,
+                                        client_ip
                                     )
                                 }
 
