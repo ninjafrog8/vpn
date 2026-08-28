@@ -37,7 +37,6 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
     let nat = Arc::new(Mutex::new(nat));
 
     let tun_read = Arc::clone(&server.tun_device);
-    // let tun_write = Arc::clone(&server.tun_device);
     let nat_for_receive = Arc::clone(&nat);
 
     let clients: Arc<RwLock<HashMap<std::net::Ipv4Addr, Arc<Mutex<OwnedWriteHalf>>>>> =
@@ -58,16 +57,6 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                         continue;
                     }
                     let packet = packet.unwrap();
-
-                    // // virtual ip
-                    // let client_ip = match &packet.ip_header {
-                    //     IpHeader::IPv4 { dst_ip, .. } => *dst_ip,
-                    //     IpHeader::IPv6 => {
-                    //         println!("IPv6 is not supported yet.");
-                    //         continue;
-                    //     }
-                    // };
-
                     let receive_result = {
                         let nat_guard = nat_for_receive.lock().await;
                         receive(packet, &nat_guard).await
@@ -75,7 +64,6 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
 
                     match receive_result {
                         Ok((outbound_packet, client_ip)) => {
-                            // let outbound_packet = &outbound_packet.data[..outbound_packet.len];
                             println!(
                                 "Sending returned packet of {} bytes to client",
                                 outbound_packet.len()
@@ -96,8 +84,6 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                 .write_all(&outbound_packet)
                                 .await;
 
-                            // let outcome = tun_write.send(&outbound_packet).await;
-
                             if let Err(e) = outcome {
                                 println!("Error sending returned packet to client: {}", e);
                             }
@@ -113,11 +99,6 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                 }
             }
         }
-
-        // if let Err(e) = stream.write_all(&buffer[..n]).await {
-        //     println!("Failed to write to client: {}", e);
-        //     break;
-        // }
     });
 
     loop {
@@ -193,12 +174,11 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                 if let Err(e) = outcome {
                                     println!("Error sending packet to destination service: {}", e);
                                 }
-                                // nat.send(current_socket, packet.ip_version).await?;
                             }
                         }
 
                         // display receieved data
-                        println!( "Received packet of {} bytes from client", n);
+                        println!("Received packet of {} bytes from client", n);
                     }
                     Err(e) => {
                         println!("Error reading from client {}: {}", addr, e);

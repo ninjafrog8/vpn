@@ -54,51 +54,6 @@ pub async fn server_start(conf: Conf) -> Result<ServerService> {
     })
 }
 
-// // spawned once
-// // reads from a relay socket for incoming packets, removing the NAT entry if the connection is closed or an error occurs
-// pub async fn recv_loop(table: Arc<RwLock<HashMap<NatKey, NatValue>>>) {
-//     let result: anyhow::Result<()> = match &socket {
-//         RelaySocket::Tcp(stream) => {
-//             let mut buf = [0u8; 1500];
-//             loop {
-//                 match stream.readable().await {
-//                     Err(e) => break Err(e.into()),
-//                     Ok(()) => {}
-//                 }
-//                 match stream.try_read(&mut buf) {
-//                     Ok(0) => break Ok(()),
-//                     Ok(n) => {
-//                         let return_packet = &buf[..n];
-//
-//                         receive(return_packet, &socket, &key).await;
-//                     }
-//                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-//                     Err(e) => break Err(e.into()),
-//                 }
-//             }
-//         }
-//         RelaySocket::Udp(sock) => {
-//             let mut buf = [0u8; 1500];
-//             loop {
-//                 match sock.recv(&mut buf).await {
-//                     Ok(n) => {
-//                         let return_packet = &buf[..n];
-//                         receive(return_packet, &socket, &key).await;
-//                     }
-//                     Err(e) => break Err(e.into()),
-//                 }
-//             }
-//         }
-//     };
-//
-//     if let Err(e) = result {
-//         eprintln!("NAT recv_loop error for {:?}: {}", key, e);
-//     }
-//
-//     // removes the NAT entry
-//     table.write().await.remove(&key);
-// }
-
 /// send a packet to the destination service through a relay socket
 /// will quit if packet is empty. ipv6 is not supported
 pub async fn send(
@@ -110,43 +65,15 @@ pub async fn send(
         anyhow::bail!("IPv6 not supported");
     };
 
-    // this was a bug as I think it blocks packets like TCP SYN packets
-    // if contents.len == 0 {
-    //     return Ok(());
-    // }
-
     let payload = spoof_packet_source(parsed_packet, socket.ip, socket.port);
 
     if let Ok(payload) = payload {
-        // let payload = &payload.data[..payload.len];
         println!("Writing payload to service");
 
         tun.send(&payload).await?;
     } else {
         anyhow::bail!("Failed to spoof packet source: {}", payload.err().unwrap());
     }
-
-    // match &socket {
-    // RelaySocket::Tcp(stream) => {
-    //     let mut written = 0;
-    //     while written < payload.len() {
-    //         stream.writable().await?;
-    //
-    //         println!("Writing payload to service");
-    //
-    //         // write the payload, however not sure if this will handle ack counters in the
-    //         // packet correctly
-    //         match stream.try_write(&payload[written..]) {
-    //             Ok(n) => written += n,
-    //             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-    //             Err(e) => return Err(e.into()),
-    //         }
-    //     }
-    // }
-    // RelaySocket::Udp(sock) => {
-    //     sock.send(payload).await?;
-    // }
-    // }
 
     Ok(())
 }
@@ -190,9 +117,4 @@ pub async fn receive(
     let packet_data = spoof_packet_destination(packet, key.src_ip, key.src_port)?;
 
     Ok((packet_data, key.src_ip))
-
-    // reverse search to find packet from port
-    // create new packet with same contents
-    // reinject original src ip/port to packet dst ip/port (so it gets returned correctly)
-    // ensure packet src ip/port is from the actual service
 }

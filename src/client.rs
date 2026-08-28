@@ -128,10 +128,8 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
                 if let Ok(p) = ParsedPacket::new(tun_buf, n) {
                     if should_display(&p) {
-                        // if let IpHeader::IPv4 { protocol: ProtocolLayer::TCP { .. }, .. } = &p.ip_header {
                         println!("Sending packet of {} bytes to server:\n  ({})", n, p.display());
                         tcp_write.write_all(packet).await?;
-                        // }
                     }
                 }
 
