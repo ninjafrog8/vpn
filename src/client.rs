@@ -12,7 +12,7 @@ use tun_rs::{AsyncDevice, DeviceBuilder};
 
 use crate::{
     conf::{self, Conf},
-    parse_packet::{ParsedPacket, should_display},
+    parse_packet::{IpHeader, ParsedPacket, should_display},
     routes::cleanup_routes,
 };
 
@@ -128,10 +128,10 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
                 if let Ok(p) = ParsedPacket::new(tun_buf, n) {
                     if should_display(&p) {
-                        if let crate::parse_packet::IpHeader::IPv4 { protocol: crate::parse_packet::ProtocolLayer::TCP { .. }, .. } = &p.ip_header {
-                            println!("Sending packet of {} bytes to server:\n  ({})", n, p.display());
-                            tcp_write.write_all(packet).await?;
-                        }
+                        // if let IpHeader::IPv4 { protocol: ProtocolLayer::TCP { .. }, .. } = &p.ip_header {
+                        println!("Sending packet of {} bytes to server:\n  ({})", n, p.display());
+                        tcp_write.write_all(packet).await?;
+                        // }
                     }
                 }
 
