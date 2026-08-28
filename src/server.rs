@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::{Mutex, RwLock};
+use tun_rs::AsyncDevice;
 
 use crate::parse_packet::{IpHeader, ParsedPacket};
 use crate::server_nat::Nat;
@@ -12,6 +13,13 @@ use crate::{conf::Conf, routes::cleanup_routes};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket};
+
+#[derive(Clone)]
+struct Shared {
+    nat: Arc<Nat>,
+    tun: Arc<AsyncDevice>,
+    clients: Arc<RwLock<HashMap<std::net::Ipv4Addr, Arc<Mutex<OwnedWriteHalf>>>>>,
+}
 
 async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Result<()> {
     let socket = TcpSocket::new_v4()?;
@@ -28,25 +36,24 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
     // creates a listener which creates tcp streams upon connection
     let listener: TcpListener = socket.listen(10)?;
 
-    let nat: Nat = Nat::new(conf.server.subnet)?;
+    let nat = Nat::new(conf.server.subnet)?;
     nat.start();
 
-    let nat = Arc::new(nat);
+    let shared = Shared {
+        nat: Arc::new(nat),
+        tun: Arc::clone(&server.tun_device),
+        clients: Arc::new(RwLock::new(HashMap::new())),
+    };
 
-    let tun_read = Arc::clone(&server.tun_device);
-    let nat_for_receive = Arc::clone(&nat);
-
-    let clients: Arc<RwLock<HashMap<std::net::Ipv4Addr, Arc<Mutex<OwnedWriteHalf>>>>> =
-        Arc::new(RwLock::new(HashMap::new()));
-
-    let clients_for_receive = Arc::clone(&clients);
+    let shared_for_receive = shared.clone();
 
     tokio::spawn(async move {
+        let shared = shared_for_receive;
         let mut destination_service_buffer = [0; 1500];
 
         loop {
             // read from the destination service stream
-            match tun_read.recv(&mut destination_service_buffer).await {
+            match shared.tun.recv(&mut destination_service_buffer).await {
                 Ok(n) => {
                     let packet = ParsedPacket::new(destination_service_buffer.clone(), n);
                     if let Err(e) = packet {
@@ -54,7 +61,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                         continue;
                     }
                     let packet = packet.unwrap();
-                    let receive_result = receive(packet, &nat_for_receive).await;
+                    let receive_result = receive(packet, &shared.nat).await;
 
                     match receive_result {
                         Ok((outbound_packet, client_ip)) => {
@@ -63,18 +70,18 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                 outbound_packet.len()
                             );
 
-                            let stream = {
-                                let clients = clients_for_receive.read().await;
+                            let client_stream = {
+                                let clients = shared.clients.read().await;
                                 clients.get(&client_ip).cloned()
                             };
 
-                            if stream.is_none() {
+                            if client_stream.is_none() {
                                 println!("No client found for IP: {}", client_ip);
                                 continue;
                             }
 
-                            let stream = stream.unwrap();
-                            let mut stream_guard = stream.lock().await;
+                            let client_stream = client_stream.unwrap();
+                            let mut stream_guard = client_stream.lock().await;
 
                             if let Err(e) =
                                 stream_guard.write_u16(outbound_packet.len() as u16).await
@@ -110,11 +117,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
         // split the tcp stream into read and write halves
         let (mut stream_read, stream_write) = stream.into_split();
 
-        let nat_for_put = Arc::clone(&nat);
-
-        let tun_write2 = Arc::clone(&server.tun_device);
-
-        let clients_for_receive2 = Arc::clone(&clients);
+        let shared = shared.clone();
 
         let stream_write_arc = Arc::new(Mutex::new(stream_write));
 
@@ -153,7 +156,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                 let packet = packet.unwrap();
 
                 // insert packet into NAT
-                let put_result = nat_for_put.put(&packet).await;
+                let put_result = shared.nat.put(&packet).await;
 
                 match put_result {
                     Err(e) => println!("NAT error for packet from {}: {}", addr, e),
@@ -169,7 +172,8 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                     continue;
                                 }
                             };
-                            let result = clients_for_receive2
+                            let result = shared
+                                .clients
                                 .write()
                                 .await
                                 .insert(client_ip, Arc::clone(&stream_write_arc));
@@ -187,7 +191,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                             }
                         }
 
-                        let outcome = send(socket, packet, &tun_write2).await;
+                        let outcome = send(socket, packet, &shared.tun).await;
                         if let Err(e) = outcome {
                             println!("Error sending packet to destination service: {}", e);
                         }
