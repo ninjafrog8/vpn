@@ -59,7 +59,8 @@ impl Nat {
             .next()
             .ok_or_else(|| anyhow::anyhow!("No usable IP addresses in subnet"))?;
 
-        let spots = (1..=65535u16)
+        // picked as range of ephimeral ports valid for both linux and windows
+        let spots = (49152u16..=60999u16)
             .map(|port| (addr, port))
             .collect::<VecDeque<_>>();
 
