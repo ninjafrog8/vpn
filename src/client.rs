@@ -54,7 +54,7 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
         .ok_or(anyhow::anyhow!("Malformed server location in conf"))?
         .parse()?;
 
-    println!("{}", server_ip);
+    verbose_println!("{}", server_ip);
 
     let server_route = Route::new(server_ip, 32).with_if_index(physical_interface_index);
 
@@ -127,7 +127,7 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
 
                 if let Ok(p) = ParsedPacket::new(tun_buf, n) {
                     if should_display(&p) {
-                        println!("Sending packet of {} bytes to server:\n  ({})", n, p.display());
+                        verbose_println!("Sending packet of {} bytes to server:\n  ({})", n, p.display());
                         tcp_write.write_all(packet).await?;
                     }
                 }
@@ -142,7 +142,7 @@ async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Resul
                     break Ok(());
                 }
 
-                println!("Received packet of {} bytes from server", n);
+                verbose_println!("Received packet of {} bytes from server", n);
 
                 let packet = &net_buf[..n];
                 device_write.send(packet).await.unwrap_or_else(|e| {

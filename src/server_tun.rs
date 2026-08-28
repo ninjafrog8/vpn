@@ -65,7 +65,7 @@ pub async fn send(
     let payload = spoof_packet_source(parsed_packet, socket.ip, socket.port);
 
     if let Ok(payload) = payload {
-        println!("Writing payload to service");
+        verbose_println!("Writing payload to service");
 
         tun.send(&payload).await?;
     } else {
@@ -103,7 +103,7 @@ pub async fn receive(
         .await
         .ok_or_else(|| anyhow::anyhow!("No NAT entry found for packet from destination service"))?;
 
-    println!(
+    verbose_println!(
         "Preparing packet with {} bytes for route: {}:{}->{}:{}",
         packet.length, key.dst_ip, key.dst_port, key.src_ip, key.src_port,
     );

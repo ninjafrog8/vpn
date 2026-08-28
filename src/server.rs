@@ -62,7 +62,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
 
                     match receive_result {
                         Ok((outbound_packet, client_ip)) => {
-                            println!(
+                            verbose_println!(
                                 "Sending returned packet of {} bytes to client",
                                 outbound_packet.len()
                             );
@@ -162,7 +162,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                                         .write()
                                         .await
                                         .insert(client_ip, Arc::clone(&stream_write_arc));
-                                    println!(
+                                    verbose_println!(
                                         "Added client {} with virtual IP {} to clients map",
                                         addr, client_ip
                                     )
@@ -176,7 +176,7 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
                         }
 
                         // display receieved data
-                        println!("Received packet of {} bytes from client", n);
+                        verbose_println!("Received packet of {} bytes from client", n);
                     }
                     Err(e) => {
                         println!("Error reading from client {}: {}", addr, e);

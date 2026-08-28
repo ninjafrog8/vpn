@@ -1,3 +1,19 @@
+#[cfg(feature = "verbose")]
+#[macro_export]
+macro_rules! verbose_println {
+    ($($arg:tt)*) => {
+        println!($($arg)*)
+    };
+}
+
+#[cfg(not(feature = "verbose"))]
+#[macro_export]
+macro_rules! verbose_println {
+    ($($arg:tt)*) => {
+        ()
+    };
+}
+
 pub mod conf;
 
 pub mod client;
