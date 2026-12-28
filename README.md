@@ -37,3 +37,23 @@ ring might be useful for encryption, or alternatively aws-lc-rs as it is unlikel
 
 - firewall must be unblocked on the server for any chosen subnet
 - eg if `location = "192.168.0.39:5001"` then (sudo) `ufw allow 5001/tcp` is needed
+
+## Uplading files 
+
+#### Nvim
+
+Recommended to use a `.nvim.lua` file to add commands to do this automatically. Server address must be specified though.
+This assumes a Window user with rsync on wsl
+
+Replace {username}@{address} to be eg pi@192.10.39.4 or similar
+
+```
+vim.api.nvim_create_user_command("Rsync", function()
+	vim.cmd(
+		"!wsl rsync -avz --exclude='.git' --exclude='.nvim' --exclude='.nvim.lua' --exclude='target/' . {username}@{address}:/home/tomas/workspace/vpn"
+	)
+end, { desc = "Sync project to Raspberry Pi" })
+```
+```
+```
+
