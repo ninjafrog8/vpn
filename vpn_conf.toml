@@ -1,15 +1,11 @@
-# this is only an example configuration. These can be updated to suite different needs. location_target is required to be updated depending on your server's reachable ip, while the rest can be left as defaults.
-
-[client]
-# currently unused, this does not need to be set
-location = "127.0.0.1:5000"
+# this is only an example configuration. These can be updated to suite different needs. connect is required to be updated depending on your server's reachable ip, while the rest can be left as defaults.
 
 [server]
 # the port used by the server to listen for new connections. 
-location = "0.0.0.0:5001"
+listen = "0.0.0.0:5001"
 
 # The server's reachable ip + port (which can be a tailscale ip). Clients using this conf will create connections using this address.
-location_target = "100.84.34.24:5001"
+connect = "100.84.34.24:5001"
 
 # Virtual subnet used by the server for NAT. The first usable host will be used (with ports 49152-60999)
 subnet = "172.27.0.0/24"

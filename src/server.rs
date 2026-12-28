@@ -26,11 +26,11 @@ async fn server_process(server: &mut ServerService, conf: Conf) -> anyhow::Resul
 
     socket.set_reuseaddr(true)?;
     socket
-        .bind(format!("{}", conf.server.location).parse()?)
-        .expect(&format!("could not open port at {}", conf.server.location));
+        .bind(format!("{}", conf.server.listen).parse()?)
+        .expect(&format!("could not open port at {}", conf.server.listen));
     println!(
         "Server up at {}! Waiting for a client...",
-        conf.server.location
+        conf.server.listen
     );
 
     // creates a listener which creates tcp streams upon connection

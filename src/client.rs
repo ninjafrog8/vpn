@@ -46,10 +46,10 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 
     let server_ip = conf
         .server
-        .location
+        .listen
         .split(':')
         .next()
-        .ok_or(anyhow::anyhow!("Malformed server location in conf"))?
+        .ok_or(anyhow::anyhow!("Malformed server listen address in conf"))?
         .parse()?;
 
     verbose_println!("{}", server_ip);
@@ -96,10 +96,10 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
 
 async fn client_process(client: &mut ClientService, conf: Conf) -> anyhow::Result<()> {
     let socket = TcpSocket::new_v4()?;
-    println!("Client up. Supposed to use {}", conf.client.location);
+    println!("Client up. Connecting to {}", conf.server.connect);
 
     // open tcp connection at server
-    let stream: TcpStream = socket.connect(conf.server.location_target.parse()?).await?;
+    let stream: TcpStream = socket.connect(conf.server.connect.parse()?).await?;
     stream.set_nodelay(true)?;
 
     // split the tcp stream into read and write halves

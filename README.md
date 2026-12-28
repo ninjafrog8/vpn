@@ -5,7 +5,7 @@ It was written with minimal dependencies and handles packet parsing, NAT and che
 
 It is not suitable for real use and does not (yet) implement encryption or security.
 
-Due to few lines and minimal dependencies, highly suitable for learning the inner workings of a VPN.
+Due to few lines and minimal dependencies, highly suitable for education and learning the inner workings of a VPN.
 
 ## Usage
 
@@ -16,7 +16,7 @@ Build using the same script for both, but run using arguments "client start" on 
 The scripts must be run with administrator privileges/root.
 
 - firewall must be unblocked on the server for any chosen subnet
-- eg if `location = "<server-ip>:5001"` then (sudo) `ufw allow 5001/tcp` is needed
+- eg if `listen = "<server-ip>:5001"` then (sudo) `ufw allow 5001/tcp` is needed
 
 ## Rough edges and limitations
 - It currently does not have encryption, however is intended to have TLS encryption.
