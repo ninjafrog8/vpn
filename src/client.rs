@@ -25,7 +25,7 @@ async fn client_start(conf: Conf) -> Result<ClientService> {
     // # network device
     let ip = "10.0.0.1";
     let tun_device: AsyncDevice = DeviceBuilder::new()
-        .name("LeapVPN")
+        .name("toytcpvpn")
         .ipv4(ip, 24, None)
         .mtu(1400)
         .build_async()?;

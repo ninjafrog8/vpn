@@ -1,59 +1,51 @@
-## Description
+## vpn
+A concise, toy userspace VPN tunnel written in Rust as a learning project to better understand networking/vpns. 
 
-A CLI for an encrypted tls proxy tunnel, to achieve similar functionality to OpenVPN + Stunnel but with a self contained binary. It does not have good security as its main function is a proxy.
+It was written with minimal dependancies and handles packet parsing, NAT and checksums from scratch.
 
-## Project Goals
+It is not suitable for real use and does not (yet) implement encryption or security.
 
-Should have a self contained binary and at minimum a CLI so it can be controlled from terminal, using a text file for configuration. (eg to configure ports and destination)
+Due to few lines and minimal dependencies, highly suitable for learning the inner workings of a VPN.
 
-May require a client and a server version. 
+## Usage
 
-It should be cross platform and work on different types of devices.
+Easily usable with multiple windows clients and a single raspberry pi server. 
 
-should behave like stunnel proxy and wrap traffic in https protocol
+Used by modifying vpn_conf.toml (keep the file in sync between the client and server) and adjusting settings accordingly.
+Build using the same script for both, but run using arguments "client start" on clients and "server start" on the server.
+The scripts must be run with administrator privileges/root.
 
-anyhow is used for error handling 
+## Rough edges and limitations
+- It currently does not have encryption, however is intended to have TLS encryption.
+- Only supports IPv4 TCP/UDP and does not support IPv6.
+- TUN IPs are hardcoded to 10.0.0.1 (client) and 10.0.0.2 (sever)
+- **windows and linux only for clients** (MacOS and others are untested)
+- **Only usable on linux for severs** (tested on a raspberry pi 4)
 
-## Dependencies
-
-It is written in rust and uses standard, existing crates for most functionality.
-`Serde` and `tokio`
-`tun-rs` is used for capturing and sending the packets from hardware.
-`route_manager` for handling the routing
-
-## Developing
-
-For testing hardcode localhost port 5001 (for client) and 5002 (for server) 
-
-Data should be stored inside an app data directory for the app. Using env or directories crate 
-to find it.
-
-tokio-rustls and rustls-native certs for protocol layer.
-or also 'hyper' crate with rustls pemfile 
-
-ring might be useful for encryption, or alternatively aws-lc-rs as it is unlikely to cause problems. 
-
-## Use
+An android app for use as a client will hopefully also come soon. 
 
 - firewall must be unblocked on the server for any chosen subnet
 - eg if `location = "192.168.0.39:5001"` then (sudo) `ufw allow 5001/tcp` is needed
 
-## Uplading files 
+## Uplading to your linux server
 
 #### Nvim
 
-Recommended to use a `.nvim.lua` file to add commands to do this automatically. Server address must be specified though.
+Recommended to use a `.nvim.lua` file to add commands to do this more easily. Server address and destination path must be specified though.
 This assumes a Window user with rsync on wsl
 
 Replace {username}@{address} to be eg pi@192.10.39.4 or similar
+Replace /home/tomas/workspace/vpn to your destination path on the server
 
 ```
 vim.api.nvim_create_user_command("Rsync", function()
 	vim.cmd(
 		"!wsl rsync -avz --exclude='.git' --exclude='.nvim' --exclude='.nvim.lua' --exclude='target/' . {username}@{address}:/home/tomas/workspace/vpn"
 	)
-end, { desc = "Sync project to Raspberry Pi" })
+end, { desc = "Sync project to linux server" })
 ```
 ```
 ```
 
+## License
+Licensed under the MIT License

@@ -25,7 +25,7 @@ pub async fn server_start(conf: Conf) -> Result<ServerService> {
     let net: Ipv4Net = conf.server.subnet.parse()?;
 
     let tun_device = DeviceBuilder::new()
-        .name("LeapVPN")
+        .name("toytcpvpn")
         .ipv4(ip, 24, None)
         .mtu(1400) // needs to be <1500 so that packet size is not too big when socket is returned
         .build_async()?;
