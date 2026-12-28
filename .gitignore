@@ -1,1 +1,3 @@
 /target
+.nvim.lua
+.nvim/

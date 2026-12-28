@@ -9,11 +9,8 @@ verbose = []
 [dependencies]
 anyhow = "1.0.102"
 default-net = "0.22.0"
-etherparse = "0.21.0"
 ipnet = "2.12.1"
-reqwest = "0.13.3"
 route_manager = { version = "0.2.11", features = ["async", "tokio"] }
-rustls = "0.23.40"
 serde = { version = "1.0.228", features = ["derive"] }
 tokio = { version = "1.52.3", features = ["full", "signal"] }
 toml = "1.1.2"

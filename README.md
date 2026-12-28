@@ -11,12 +11,12 @@ Due to few lines and minimal dependencies, highly suitable for learning the inne
 
 Easily usable with multiple windows clients and a single raspberry pi server. 
 
-Used by modifying vpn_conf.toml (keep the file in sync between the client and server) and adjusting settings accordingly.
+Used by modifying vpn_conf.toml (keep the file in sync between the client and server) and adjusting values accordingly. See comments in vpn_conf.toml for explanation.
 Build using the same script for both, but run using arguments "client start" on clients and "server start" on the server.
 The scripts must be run with administrator privileges/root.
 
 - firewall must be unblocked on the server for any chosen subnet
-- eg if `location = "192.168.0.39:5001"` then (sudo) `ufw allow 5001/tcp` is needed
+- eg if `location = "<server-ip>:5001"` then (sudo) `ufw allow 5001/tcp` is needed
 
 ## Rough edges and limitations
 - It currently does not have encryption, however is intended to have TLS encryption.
@@ -35,12 +35,12 @@ Recommended to use a `.nvim.lua` file to add commands to do this more easily. Se
 This assumes a Windows user with rsync on wsl
 
 Replace {username}@{address} to be eg pi@192.10.39.4 or similar
-Replace /home/tomas/workspace/vpn to your destination path on the server
+Replace {remote_path} to your destination path on the server
 
 ```
 vim.api.nvim_create_user_command("Rsync", function()
 	vim.cmd(
-		"!wsl rsync -avz --exclude='.git' --exclude='.nvim' --exclude='.nvim.lua' --exclude='target/' . {username}@{address}:/home/tomas/workspace/vpn"
+		"!wsl rsync -avz --exclude='.git' --exclude='.nvim' --exclude='.nvim.lua' --exclude='target/' . {username}@{address}:{remote_path}"
 	)
 end, { desc = "Sync project to linux server" })
 ```
