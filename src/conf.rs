@@ -16,6 +16,7 @@ pub struct Location {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ServerConf {
     pub location: String,
+    pub location_target: String,
     pub subnet: String,
 }
 

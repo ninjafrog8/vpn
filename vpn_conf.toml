@@ -3,5 +3,6 @@
 location = "127.0.0.1:5000"
 
 [server]
-location = "192.168.0.39:5001"
+location = "0.0.0.0:5001"
+location_target = "100.84.34.24:5001"
 subnet = "172.27.0.0/24"
